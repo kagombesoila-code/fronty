@@ -1,0 +1,258 @@
+"use client";
+
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+} from "react";
+import {
+  Client,
+  CreateClientInput,
+  UpdateClientInput,
+  MonthProject,
+  CreateMonthProjectInput,
+  MonthProjectStatus,
+  UpdateMonthProjectInput,
+  FileItem,
+  UploadFileInput,
+  FileCategory,
+} from "@/types";
+import { IAccountingService } from "@/lib/services/accounting-service";
+import { defaultAccountingService } from "@/lib/services/mock-accounting-service";
+
+interface AccountingContextValue {
+  service: IAccountingService;
+  clients: Client[];
+  monthProjects: MonthProject[];
+  activeClientId: string | null;
+  activeClient: Client | null;
+  activeMonthProjectId: string | null;
+  activeMonthProject: MonthProject | null;
+  isLoading: boolean;
+  setActiveClientId: (id: string | null) => void;
+  setActiveMonthProjectId: (id: string | null) => void;
+  refreshData: () => Promise<void>;
+  createClient: (input: CreateClientInput) => Promise<Client>;
+  updateClient: (id: string, input: UpdateClientInput) => Promise<Client>;
+  deleteClient: (id: string) => Promise<void>;
+  createMonthProject: (input: CreateMonthProjectInput) => Promise<MonthProject>;
+  updateMonthProjectStatus: (
+    id: string,
+    status: MonthProjectStatus,
+    extra?: Partial<UpdateMonthProjectInput>
+  ) => Promise<MonthProject>;
+  deleteMonthProject: (id: string) => Promise<void>;
+  getFiles: (
+    clientId: string,
+    monthProjectId: string,
+    category?: FileCategory
+  ) => Promise<FileItem[]>;
+  uploadFile: (input: UploadFileInput) => Promise<FileItem>;
+  deleteFile: (fileId: string) => Promise<void>;
+  resetToSeed: () => Promise<void>;
+}
+
+const AccountingContext = createContext<AccountingContextValue | null>(null);
+
+export function AccountingProvider({
+  children,
+  service = defaultAccountingService,
+}: {
+  children: React.ReactNode;
+  service?: IAccountingService;
+}) {
+  const [clients, setClients] = useState<Client[]>([]);
+  const [monthProjects, setMonthProjects] = useState<MonthProject[]>([]);
+  const [activeClientId, setActiveClientId] = useState<string | null>(null);
+  const [activeMonthProjectId, setActiveMonthProjectId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  const refreshData = useCallback(async () => {
+    try {
+      const [allClients, allProjects] = await Promise.all([
+        service.getClients(),
+        service.getMonthProjects(),
+      ]);
+      setClients(allClients);
+      setMonthProjects(allProjects);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [service]);
+
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
+
+  // Derive active entities
+  const activeClient = useMemo(() => {
+    if (!activeClientId) return null;
+    return clients.find((c) => c.id === activeClientId) || null;
+  }, [clients, activeClientId]);
+
+  const activeMonthProject = useMemo(() => {
+    if (!activeMonthProjectId) return null;
+    return monthProjects.find((p) => p.id === activeMonthProjectId) || null;
+  }, [monthProjects, activeMonthProjectId]);
+
+  const createClient = useCallback(
+    async (input: CreateClientInput) => {
+      const created = await service.createClient(input);
+      await refreshData();
+      return created;
+    },
+    [service, refreshData]
+  );
+
+  const updateClient = useCallback(
+    async (id: string, input: UpdateClientInput) => {
+      const updated = await service.updateClient(id, input);
+      await refreshData();
+      return updated;
+    },
+    [service, refreshData]
+  );
+
+  const deleteClient = useCallback(
+    async (id: string) => {
+      await service.deleteClient(id);
+      if (activeClientId === id) {
+        setActiveClientId(null);
+        setActiveMonthProjectId(null);
+      }
+      await refreshData();
+    },
+    [service, refreshData, activeClientId]
+  );
+
+  const createMonthProject = useCallback(
+    async (input: CreateMonthProjectInput) => {
+      const created = await service.createMonthProject(input);
+      await refreshData();
+      return created;
+    },
+    [service, refreshData]
+  );
+
+  const updateMonthProjectStatus = useCallback(
+    async (
+      id: string,
+      status: MonthProjectStatus,
+      extra?: Partial<UpdateMonthProjectInput>
+    ) => {
+      const updated = await service.updateMonthProjectStatus(id, status, extra);
+      await refreshData();
+      return updated;
+    },
+    [service, refreshData]
+  );
+
+  const deleteMonthProject = useCallback(
+    async (id: string) => {
+      await service.deleteMonthProject(id);
+      if (activeMonthProjectId === id) {
+        setActiveMonthProjectId(null);
+      }
+      await refreshData();
+    },
+    [service, refreshData, activeMonthProjectId]
+  );
+
+  const getFiles = useCallback(
+    async (
+      clientId: string,
+      monthProjectId: string,
+      category?: FileCategory
+    ) => {
+      return service.getFiles(clientId, monthProjectId, category);
+    },
+    [service]
+  );
+
+  const uploadFile = useCallback(
+    async (input: UploadFileInput) => {
+      const file = await service.uploadFile(input);
+      await refreshData();
+      return file;
+    },
+    [service, refreshData]
+  );
+
+  const deleteFile = useCallback(
+    async (fileId: string) => {
+      await service.deleteFile(fileId);
+      await refreshData();
+    },
+    [service, refreshData]
+  );
+
+  const resetToSeed = useCallback(async () => {
+    setIsLoading(true);
+    await service.resetToSeed();
+    await refreshData();
+  }, [service, refreshData]);
+
+  const value = useMemo<AccountingContextValue>(
+    () => ({
+      service,
+      clients,
+      monthProjects,
+      activeClientId,
+      activeClient,
+      activeMonthProjectId,
+      activeMonthProject,
+      isLoading,
+      setActiveClientId,
+      setActiveMonthProjectId,
+      refreshData,
+      createClient,
+      updateClient,
+      deleteClient,
+      createMonthProject,
+      updateMonthProjectStatus,
+      deleteMonthProject,
+      getFiles,
+      uploadFile,
+      deleteFile,
+      resetToSeed,
+    }),
+    [
+      service,
+      clients,
+      monthProjects,
+      activeClientId,
+      activeClient,
+      activeMonthProjectId,
+      activeMonthProject,
+      isLoading,
+      refreshData,
+      createClient,
+      updateClient,
+      deleteClient,
+      createMonthProject,
+      updateMonthProjectStatus,
+      deleteMonthProject,
+      getFiles,
+      uploadFile,
+      deleteFile,
+      resetToSeed,
+    ]
+  );
+
+  return (
+    <AccountingContext.Provider value={value}>
+      {children}
+    </AccountingContext.Provider>
+  );
+}
+
+export function useAccounting(): AccountingContextValue {
+  const ctx = useContext(AccountingContext);
+  if (!ctx) {
+    throw new Error("useAccounting must be used within an AccountingProvider");
+  }
+  return ctx;
+}

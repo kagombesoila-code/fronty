@@ -14,18 +14,18 @@ This roadmap details the development of the **frontend workspace** for accountin
 **Goal**: Establish UI primitives, layout shell, TypeScript domain types, and the mock service abstraction matching the target Firestore schema.
 
 ### Micro-Steps
-* [ ] **1.1 UI Dependencies & Utilities**
+* [x] **1.1 UI Dependencies & Utilities**
   * Install `lucide-react`, `clsx`, `tailwind-merge`, and `sonner`.
   * Configure helper utilities (`cn` class combiner).
-* [ ] **1.2 TypeScript Domain Models & Contracts**
+* [x] **1.2 TypeScript Domain Models & Contracts**
   * Create `src/types/client.ts` (`Client`, `CreateClientInput`, `UpdateClientInput`).
   * Create `src/types/month-project.ts` (`MonthProject`, `CreateMonthProjectInput`, `MonthProjectStatus`).
   * Create `src/types/file-item.ts` (`FileItem`, `FileCategory`, `CategoryMeta`, `UploadFileInput`).
-* [ ] **1.3 Accounting Service Abstraction & Mock Store**
+* [x] **1.3 Accounting Service Abstraction & Mock Store**
   * Define `IAccountingService` in `src/lib/services/accounting-service.ts`.
   * Implement `MockAccountingService` initialized with realistic accounting seed data (sample clients, sample monthly projects, sample categorized files).
   * Expose an active service instance or React context provider.
-* [ ] **1.4 Application Shell & Navigation Layout**
+* [x] **1.4 Application Shell & Navigation Layout**
   * Build persistent accounting firm sidebar (Client directory, active client indicator, firm branding).
   * Build top navigation bar with dynamic breadcrumbs (`Clients > Acme Corp > October 2026`).
   * Mount Sonner toast notifications provider in `app/layout.tsx`.
