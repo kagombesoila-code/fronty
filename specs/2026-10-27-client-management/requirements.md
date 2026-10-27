@@ -61,15 +61,19 @@ Phase 2 builds the core **Client Management Workflows**, empowering accountants 
    - **Decision**: Build a modular, reusable `<ClientForm />` component shared between Create and Edit modes with controlled inputs and clear error state rendering.
    - **Rationale**: Guarantees identical validation rules, input masks (EIN formatting `XX-XXXXXXX`, fiscal year-end formatting `MM-DD`), and visual design across both creation and editing flows while minimizing code duplication.
 
-3. **Dual View Presentation (Table vs Cards)**:
-   - **Decision**: Offer both a dense tabular view for high-volume portfolio scanning and a rich card view for quick visual context (showing contact details, notes, and quick action buttons).
-   - **Rationale**: CPAs frequently toggle between high-density audit views (EIN, fiscal year-end, contact info) and relationship-focused overview cards.
+3. **Primary View Presentation (List Cards with Quick Action Buttons)**:
+   - **Decision**: Default to a responsive list card view displaying primary contact information, fiscal metadata, notes preview, and prominent quick-action buttons (Open Workspace, Edit, Delete). A toggle for dense table view is also provided.
+   - **Rationale**: User preference favors card/list cards for immediate readability of client contacts and one-click access to core actions.
 
 4. **Cascading Deletion Safety**:
-   - **Decision**: The delete confirmation dialog explicitly queries and communicates the count of associated month projects and files that will be permanently purged.
-   - **Rationale**: Accidental deletion in accounting software results in catastrophic loss of reconciliation records; visual impact warnings protect against inadvertent clicks.
+   - **Decision**: The delete confirmation dialog explicitly queries and communicates the count of associated month projects and files that will be permanently purged, featuring standard secondary `Cancel` and destructive `Delete Client` actions.
+   - **Rationale**: Accidental deletion in accounting software results in catastrophic loss of reconciliation records; clear impact metrics provide sufficient and friction-appropriate protection.
 
-5. **State Synchronization via `AccountingContext`**:
+5. **Post-Creation Navigation**:
+   - **Decision**: After successful client creation, the user remains on the Client Directory with the newly created client visible, highlighted, and accompanied by a Sonner success toast.
+   - **Rationale**: Allows accountants who are batch-onboarding multiple clients to stay in flow without being forced into an empty client workspace.
+
+6. **State Synchronization via `AccountingContext`**:
    - **Decision**: All CRUD operations dispatch through the `useAccounting()` context hook, which manages `IAccountingService` persistence and updates state reactively.
    - **Rationale**: UI updates immediately reflect across the sidebar client switcher, directory counters, and breadcrumbs without requiring manual page reloads.
 

@@ -20,7 +20,7 @@ This implementation plan outlines the development of complete client management 
   - Build `<ClientToolbar />` component:
     - Search input filtering against `name`, `contactPerson`, `email`, and `taxId`.
     - Status pill tabs: `All`, `Active`, `Archived`.
-    - View toggle buttons: Table View (`LayoutList`) vs Card View (`LayoutGrid`).
+    - View toggle buttons: List Cards View (default) vs Table View.
     - Sync view preference with `localStorage` so user preference persists across sessions.
 
 ---
