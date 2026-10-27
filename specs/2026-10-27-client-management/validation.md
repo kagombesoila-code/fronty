@@ -42,49 +42,49 @@ npm run build
 Launch the local development server with `npm run dev` and execute the following manual tests in a desktop browser:
 
 ### 2.1 Client Directory & Presentation
-- [ ] **Table View**:
+- [x] **Table View**:
   - Client rows display Business Name, Contact Person, Email, Phone, Fiscal Year End, Status badge, and Action buttons.
   - Clicking on a client row selects or navigates to that client's context.
-- [ ] **Card View**:
+- [x] **Card View**:
   - Switching to Card View renders responsive client cards with clear hierarchy.
   - Contact links (`mailto:`, `tel:`) function as expected.
-- [ ] **Search & Filtering**:
+- [x] **Search & Filtering**:
   - Typing in the search bar filters the displayed clients dynamically by Name, Contact Person, Email, or Tax ID.
   - Clicking `Active` or `Archived` pills correctly filters by client operational status.
   - Zero-result search displays a friendly empty state with an option to reset filters.
-- [ ] **KPI Summary Bar**:
+- [x] **KPI Summary Bar**:
   - Total Clients, Active Clients, and Archived counts match the dataset accurately.
 
 ### 2.2 Add Client Workflow
-- [ ] **Modal Trigger**:
+- [x] **Modal Trigger**:
   - Clicking `+ Add Client` opens the modal with backdrop overlay and focus trapped inside.
-- [ ] **Form Validation**:
+- [x] **Form Validation**:
   - Submitting without a Business Name or with an invalid email shows red inline validation errors.
   - Tax ID format helper guides input to standard `XX-XXXXXXX` structure.
-- [ ] **Successful Creation**:
+- [x] **Successful Creation**:
   - Submitting valid data creates the client in `MockAccountingService` and `localStorage`.
   - Success toast (`sonner`) appears with the new client's name.
   - The new client immediately appears in both the directory and sidebar client list.
 
 ### 2.3 Edit Client Workflow
-- [ ] **Form Pre-population**:
+- [x] **Form Pre-population**:
   - Opening the Edit modal for an existing client pre-populates all existing data accurately.
-- [ ] **Status Toggling**:
+- [x] **Status Toggling**:
   - Changing status between `active` and `archived` updates the badge and moves the client between filter tabs.
-- [ ] **Submission**:
+- [x] **Submission**:
   - Saving changes updates the client in the store, fires a success toast, and reflects instantly on the UI without reloading.
 
 ### 2.4 Delete Client & Cascading Impact
-- [ ] **Confirmation Prompt**:
+- [x] **Confirmation Prompt**:
   - Clicking `Delete Client` opens a danger modal detailing the warning.
   - Shows the exact count of month projects and files associated with the client that will be deleted.
-- [ ] **Cascading Deletion Execution**:
+- [x] **Cascading Deletion Execution**:
   - Confirming deletion removes the client, all related month projects, and files from storage.
   - If the deleted client was active in the workspace, the active client indicator is cleanly reset.
   - Success toast confirms the client has been deleted.
 
 ### 2.5 Persistence & Resilience
-- [ ] **Browser Refresh Persistence**:
+- [x] **Browser Refresh Persistence**:
   - Created or edited clients persist in `localStorage` across page reloads (F5).
   - Selected view mode (Table vs Card) persists across page reloads.
 

@@ -42,20 +42,20 @@ This roadmap details the development of the **frontend workspace** for accountin
 **Goal**: Build complete client management workflows allowing accountants to list, search, view, create, edit, and delete client profiles.
 
 ### Micro-Steps
-* [ ] **2.1 Client Directory Page (`/` or `/clients`)**
+* [x] **2.1 Client Directory Page (`/` or `/clients`)**
   * Client list rendered in both table and card views.
   * Search bar to instantly filter clients by name, contact person, or tax ID.
   * Filter pills for status (`All`, `Active`, `Archived`).
   * Quick summary stats (total clients, active clients).
-* [ ] **2.2 "Add Client" Modal & Form**
+* [x] **2.2 "Add Client" Modal & Form**
   * Accessible modal dialog.
   * Inputs: Business Name, Contact Person, Email, Phone, Tax ID (EIN), Fiscal Year End, Notes.
   * Validation with immediate field feedback.
   * Success toast notification upon client creation.
-* [ ] **2.3 "Edit Client" Modal**
+* [x] **2.3 "Edit Client" Modal**
   * Pre-populated form to update client details.
   * Ability to switch status between `Active` and `Archived`.
-* [ ] **2.4 Delete Client Confirmation Dialog**
+* [x] **2.4 Delete Client Confirmation Dialog**
   * Destructive action confirmation dialog with explicit warning about cascading removal of month projects and files.
   * Remove client from service store and show success toast.
 

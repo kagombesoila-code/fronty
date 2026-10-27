@@ -12,7 +12,7 @@ export function AppShell({ children }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-slate-50 text-slate-900">
+    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
       {/* Persistent Left Sidebar */}
       <Sidebar
         mobileOpen={mobileMenuOpen}
@@ -25,7 +25,7 @@ export function AppShell({ children }: AppShellProps) {
         <Header onMobileMenuToggle={() => setMobileMenuOpen(true)} />
 
         {/* Scrollable Page Viewport */}
-        <main className="flex-1 overflow-y-auto bg-slate-50">
+        <main className="flex-1 overflow-y-auto bg-background">
           {children}
         </main>
       </div>

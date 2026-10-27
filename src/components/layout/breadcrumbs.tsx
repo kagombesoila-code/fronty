@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import Link from "next/link";
 import { ChevronRight, Home } from "lucide-react";
 import { useAccounting } from "@/lib/context/accounting-context";
 
@@ -12,58 +12,79 @@ export function Breadcrumbs() {
     setActiveMonthProjectId,
   } = useAccounting();
 
-  const handleResetToRoot = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const clearFocus = () => {
     setActiveClientId(null);
     setActiveMonthProjectId(null);
   };
 
-  const handleSelectClient = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleSelectClient = (event: React.MouseEvent) => {
+    event.preventDefault();
     setActiveMonthProjectId(null);
   };
 
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center text-sm font-medium">
-      <ol className="flex items-center gap-1.5 text-slate-500">
-        <li className="flex items-center">
-          <button
-            type="button"
-            onClick={handleResetToRoot}
-            className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded px-1 -mx-1"
-          >
-            <Home className="h-3.5 w-3.5 text-slate-400" />
-            <span>Clients</span>
-          </button>
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="flex items-center gap-1.5 text-sm">
+        <li className="flex min-w-0 items-center">
+          {activeClient ? (
+            <Link
+              href="/clients"
+              onClick={clearFocus}
+              className="flex items-center gap-1.5 rounded px-1 py-0.5 text-slate-600 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Home aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" />
+              Clients
+            </Link>
+          ) : (
+            <span
+              aria-current="page"
+              className="flex items-center gap-1.5 px-1 py-0.5 font-semibold text-foreground"
+            >
+              <Home aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" />
+              Clients
+            </span>
+          )}
         </li>
 
-        {activeClient && (
-          <li className="flex items-center gap-1.5">
-            <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+        {activeClient ? (
+          <li className="flex min-w-0 items-center gap-1.5">
+            <ChevronRight
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 text-slate-300"
+            />
             {activeMonthProject ? (
               <button
                 type="button"
                 onClick={handleSelectClient}
-                className="text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded px-1 -mx-1"
+                className="truncate rounded px-1 py-0.5 text-slate-600 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {activeClient.name}
               </button>
             ) : (
-              <span className="text-slate-900 font-semibold truncate max-w-[200px] sm:max-w-[320px]">
+              <span
+                aria-current="page"
+                className="max-w-[160px] truncate px-1 py-0.5 font-semibold text-foreground sm:max-w-[320px]"
+              >
                 {activeClient.name}
               </span>
             )}
           </li>
-        )}
+        ) : null}
 
-        {activeMonthProject && (
-          <li className="flex items-center gap-1.5">
-            <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
-            <span className="text-slate-900 font-semibold truncate">
+        {activeMonthProject ? (
+          <li className="flex min-w-0 items-center gap-1.5">
+            <ChevronRight
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 text-slate-300"
+            />
+            <span
+              aria-current="page"
+              className="truncate px-1 py-0.5 font-semibold text-foreground"
+            >
               {activeMonthProject.periodLabel}
             </span>
           </li>
-        )}
+        ) : null}
       </ol>
     </nav>
   );

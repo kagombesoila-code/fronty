@@ -191,6 +191,8 @@ export function AccountingProvider({
 
   const resetToSeed = useCallback(async () => {
     setIsLoading(true);
+    setActiveClientId(null);
+    setActiveMonthProjectId(null);
     await service.resetToSeed();
     await refreshData();
   }, [service, refreshData]);
