@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, Plus, X } from "lucide-react";
 import { Client } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
@@ -99,9 +100,12 @@ export function ClientDirectory() {
     }
   };
 
+  const router = useRouter();
+
   const handleManage = (client: Client) => {
     setActiveMonthProjectId(null);
     setActiveClientId(client.id);
+    router.push(`/clients/${client.id}`);
   };
 
   const handleClearFocus = () => {

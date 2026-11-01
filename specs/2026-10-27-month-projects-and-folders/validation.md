@@ -17,19 +17,19 @@ The verification covers:
 
 | ID | Criterion | Validation Method | Expected Result | Pass/Fail |
 |:---|:---|:---|:---|:---|
-| **AC-1** | Client Detail Navigation | Click any client in Directory (`/clients`) | Navigates to `/clients/[clientId]`; client profile header displays business name, contact info, EIN, fiscal year end, and notes. | [ ] |
-| **AC-2** | Chronological Month List | Inspect month list on `/clients/[clientId]` | All month projects are listed in descending chronological order (newest first) with period label, status badge, target date, and total file count. | [ ] |
-| **AC-3** | Add Month Project Modal | Click `+ Add Month Project` | Modal opens with Year, Month, Status, and Target Date fields. Pre-fills intelligent defaults. | [ ] |
-| **AC-4** | Duplicate Period Prevention | Select existing Year and Month combination | UI warns *"A month project for [Month Year] already exists for this client"* and disables submit button. | [ ] |
-| **AC-5** | Month Project Creation Flow | Submit new unique Year and Month | New month project is created, Sonner toast confirms success, modal closes, and new month appears in the list. | [ ] |
-| **AC-6** | Month Workspace Navigation | Click any month row in list | Navigates to `/clients/[clientId]/months/[monthId]`; workspace header displays client name, month title, and status. | [ ] |
-| **AC-7** | Dynamic Breadcrumbs | Verify breadcrumb trail | Shows `Clients > [Client Name] > [Month Label]` with working links back to previous levels. | [ ] |
-| **AC-8** | Flexible Status Transitions | Change status to `In Review` or `Reconciled` | Status immediately updates in service store, badge updates color, and toast confirms change. | [ ] |
-| **AC-9** | Close Guard Confirmation | Select `Closed` in status dropdown | Close Guard confirmation modal opens. Clicking Confirm marks period as Closed; clicking Cancel reverts status. | [ ] |
-| **AC-10**| 6 Standard Category Folders | Inspect category folder explorer | All 6 standardized categories are displayed in vertical list form: Bank Statements, Invoices, Receipts, Payroll, Tax, and General. | [ ] |
-| **AC-11**| Windows-Style Accordion Behavior | Click any collapsed category folder | Category expands to show contents; any previously expanded category automatically collapses (single-expanded accordion). | [ ] |
-| **AC-12**| Category File List View | Inspect expanded category with files | Displays file icon (by MIME type), file name, formatted size (KB/MB), upload timestamp, and uploader. | [ ] |
-| **AC-13**| Empty Category Folder State | Expand category with 0 files | Renders clean empty folder state with placeholder indicating readiness for Phase 4 uploads. | [ ] |
+| **AC-1** | Client Detail Navigation | Click any client in Directory (`/clients`) | Navigates to `/clients/[clientId]`; client profile header displays business name, contact info, EIN, fiscal year end, and notes. | [x] |
+| **AC-2** | Chronological Month List | Inspect month list on `/clients/[clientId]` | All month projects are listed in descending chronological order (newest first) with period label, status badge, target date, and total file count. | [x] |
+| **AC-3** | Add Month Project Modal | Click `+ Add Month Project` | Modal opens with Year, Month, Status, and Target Date fields. Pre-fills intelligent defaults. | [x] |
+| **AC-4** | Duplicate Period Prevention | Select existing Year and Month combination | UI warns *"A month project for [Month Year] already exists for this client"* and disables submit button. | [x] |
+| **AC-5** | Month Project Creation Flow | Submit new unique Year and Month | New month project is created, Sonner toast confirms success, modal closes, and new month appears in the list. | [x] |
+| **AC-6** | Month Workspace Navigation | Click any month row in list | Navigates to `/clients/[clientId]/months/[monthId]`; workspace header displays client name, month title, and status. | [x] |
+| **AC-7** | Dynamic Breadcrumbs | Verify breadcrumb trail | Shows `Clients > [Client Name] > [Month Label]` with working links back to previous levels. | [x] |
+| **AC-8** | Flexible Status Transitions | Change status to `In Review` or `Reconciled` | Status immediately updates in service store, badge updates color, and toast confirms change. | [x] |
+| **AC-9** | Close Guard Confirmation | Select `Closed` in status dropdown | Close Guard confirmation modal opens. Clicking Confirm marks period as Closed; clicking Cancel reverts status. | [x] |
+| **AC-10**| 6 Standard Category Folders | Inspect category folder explorer | All 6 standardized categories are displayed in vertical list form: Bank Statements, Invoices, Receipts, Payroll, Tax, and General. | [x] |
+| **AC-11**| Windows-Style Accordion Behavior | Click any collapsed category folder | Category expands to show contents; any previously expanded category automatically collapses (single-expanded accordion). | [x] |
+| **AC-12**| Category File List View | Inspect expanded category with files | Displays file icon (by MIME type), file name, formatted size (KB/MB), upload timestamp, and uploader. | [x] |
+| **AC-13**| Empty Category Folder State | Expand category with 0 files | Renders clean empty folder state with placeholder indicating readiness for Phase 4 uploads. | [x] |
 
 ---
 
@@ -121,12 +121,12 @@ Follow these sequential steps in the running application (`npm run dev`) to veri
 ---
 
 ## 5. Merge Readiness Checklist
-- [ ] Feature branch created (`feat/phase-3-month-projects`).
-- [ ] All 3 specification files authored under `specs/2026-10-27-month-projects-and-folders/`:
-  - [ ] `requirements.md`
-  - [ ] `plan.md`
-  - [ ] `validation.md`
-- [ ] User preferences incorporated into specs (list presentation, Windows-style collapsible folders, flexible status with Close Guard).
-- [ ] TypeScript compilation passes cleanly (`npx tsc --noEmit`).
-- [ ] Next.js build completes with 0 errors (`npm run build`).
-- [ ] All acceptance criteria (AC-1 through AC-13) verified.
+- [x] Feature branch created / active.
+- [x] All 3 specification files authored under `specs/2026-10-27-month-projects-and-folders/`:
+  - [x] `requirements.md`
+  - [x] `plan.md`
+  - [x] `validation.md`
+- [x] User preferences incorporated into specs (list presentation, Windows-style collapsible folders, flexible status with Close Guard).
+- [x] TypeScript compilation passes cleanly (`npx tsc --noEmit`).
+- [x] Next.js build completes with 0 errors (`npm run build`).
+- [x] All acceptance criteria (AC-1 through AC-13) verified.

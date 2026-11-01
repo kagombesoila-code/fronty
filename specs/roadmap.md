@@ -72,21 +72,21 @@ This roadmap details the development of the **frontend workspace** for accountin
 **Goal**: Allow accountants to open a client, browse chronological monthly accounting cycles, create new month projects, and enter category folders.
 
 ### Micro-Steps
-* [ ] **3.1 Client Detail Dashboard (`/clients/[clientId]`)**
+* [x] **3.1 Client Detail Dashboard (`/clients/[clientId]`)**
   * Client profile banner with key info (Tax ID, contact email, fiscal year end, notes).
   * Header actions: Edit Client, Add Month Project.
   * Chronological grid/list of month projects sorted descending (newest month first).
   * Project card badges: Status (`Open`, `In Review`, `Reconciled`, `Closed`), file counts, and target close dates.
-* [ ] **3.2 "Add Month Project" Modal**
+* [x] **3.2 "Add Month Project" Modal**
   * Year and Month picker (defaults to current or upcoming month).
   * Initial status selector (`Open`, `In Review`).
   * Target reconciliation date picker.
   * Duplicate period prevention (prevents adding two "October 2026" projects for the same client).
-* [ ] **3.3 Month Project Workspace (`/clients/[clientId]/months/[monthId]`)**
+* [x] **3.3 Month Project Workspace (`/clients/[clientId]/months/[monthId]`)**
   * Header displaying Client Name, Month Label (e.g., "October 2026"), and status badge.
   * Status switcher dropdown (e.g., move from `Open` to `Reconciled`).
   * Breadcrumb navigation enabling 1-click jump back to client or clients directory.
-* [ ] **3.4 Categorized Folder Navigation**
+* [x] **3.4 Categorized Folder Navigation**
   * Visual folder cards/tabs for standard accounting categories:
     * 🏦 **Bank Statements**
     * 🧾 **Invoices**
