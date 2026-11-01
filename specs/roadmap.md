@@ -108,22 +108,22 @@ This roadmap details the development of the **frontend workspace** for accountin
 **Goal**: Deliver an intuitive file management interface with drag-and-drop uploads, simulated upload progress, file listing, and preview/deletion actions.
 
 ### Micro-Steps
-* [ ] **4.1 Drag-and-Drop File Uploader Component**
+* [x] **4.1 Drag-and-Drop File Uploader Component**
   * Dropzone area within each category folder view or accessible via an "Upload Files" action.
   * Multi-file selection with validation (allowed extensions: PDF, XLSX, CSV, PNG, JPG).
   * Visual upload progress bars simulating real-time file transfer.
-* [ ] **4.2 Categorized File Explorer Table**
+* [x] **4.2 Categorized File Explorer Table**
   * Document list displaying:
     * File Name & icon based on file type (PDF, Spreadsheet, Image).
     * Category badge.
     * File size (formatted KB/MB).
     * Upload date and uploader name.
   * Empty states with actionable upload prompt when a category has no documents yet.
-* [ ] **4.3 File Actions (Preview, Download, Delete)**
+* [x] **4.3 File Actions (Preview, Download, Delete)**
   * Document preview modal (supporting mock preview of text/images/PDF placeholders).
   * Download action triggering browser file download.
   * File delete button with confirmation dialog, automatically updating the category file counter.
-* [ ] **4.4 Cross-Category Filter & Search**
+* [x] **4.4 Cross-Category Filter & Search**
   * Category quick-filters ("All Categories", "Bank Statements", "Invoices", etc.).
   * Instant search bar to filter files by filename.
 
@@ -140,12 +140,12 @@ This roadmap details the development of the **frontend workspace** for accountin
 **Goal**: Ensure clean decoupling so the external backend project (Firestore + Firebase Storage) can be plugged in effortlessly.
 
 ### Micro-Steps
-* [ ] **5.1 Environment Configuration Template**
+* [x] **5.1 Environment Configuration Template**
   * Provide comprehensive `.env.example` defining all Firebase Client and Server configuration keys.
-* [ ] **5.2 Firebase Service Adapter Placeholder**
+* [x] **5.2 Firebase Service Adapter Placeholder**
   * Implement `src/lib/services/firebase-accounting-service.ts` implementing `IAccountingService`.
   * Add configuration flag (`NEXT_PUBLIC_DATA_SOURCE=mock|firebase`) to switch data sources cleanly.
-* [ ] **5.3 Integration Documentation**
+* [x] **5.3 Integration Documentation**
   * Create `specs/integration-guide.md` specifying:
     * Step-by-step instructions for bringing in Firebase credentials.
     * Firestore collection & subcollection setup verification.

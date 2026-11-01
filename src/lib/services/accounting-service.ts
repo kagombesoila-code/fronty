@@ -36,8 +36,15 @@ export interface IAccountingService {
     monthProjectId: string,
     category?: FileCategory
   ): Promise<FileItem[]>;
-  uploadFile(input: UploadFileInput): Promise<FileItem>;
-  deleteFile(fileId: string): Promise<void>;
+  uploadFile(
+    input: UploadFileInput,
+    onProgress?: (percentage: number) => void
+  ): Promise<FileItem>;
+  deleteFile(
+    fileId: string,
+    clientId?: string,
+    monthProjectId?: string
+  ): Promise<void>;
 
   // Store reset helper for testing / QA
   resetToSeed(): Promise<void>;

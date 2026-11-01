@@ -75,6 +75,7 @@ export interface FileItem {
 }
 
 export interface UploadFileInput {
+  file?: File;
   clientId: string;
   monthProjectId: string;
   name: string;

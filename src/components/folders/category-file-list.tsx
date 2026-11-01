@@ -8,6 +8,9 @@ import {
   User,
   Calendar,
   HardDrive,
+  Eye,
+  Download,
+  Trash2,
 } from "lucide-react";
 import { FileItem } from "@/types";
 import { formatFileSize, formatShortDate } from "@/lib/format";
@@ -16,6 +19,10 @@ import { CategoryEmptyFolder } from "./category-empty-folder";
 interface CategoryFileListProps {
   files: FileItem[];
   categoryLabel: string;
+  onPreview?: (file: FileItem) => void;
+  onDownload?: (file: FileItem) => void;
+  onDelete?: (file: FileItem) => void;
+  isPeriodClosed?: boolean;
 }
 
 function getFileIcon(name: string, mimeType: string) {
@@ -56,7 +63,14 @@ function getFileIcon(name: string, mimeType: string) {
   };
 }
 
-export function CategoryFileList({ files, categoryLabel }: CategoryFileListProps) {
+export function CategoryFileList({
+  files,
+  categoryLabel,
+  onPreview,
+  onDownload,
+  onDelete,
+  isPeriodClosed = false,
+}: CategoryFileListProps) {
   if (files.length === 0) {
     return <CategoryEmptyFolder categoryLabel={categoryLabel} />;
   }
@@ -82,19 +96,19 @@ export function CategoryFileList({ files, categoryLabel }: CategoryFileListProps
                 <FileTypeIcon aria-hidden="true" className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <span className="font-semibold text-foreground group-hover:text-accent transition-colors truncate block">
+                <span className="font-semibold text-foreground group-hover:text-accent transition-colors truncate block max-w-xs sm:max-w-sm">
                   {file.name}
                 </span>
                 {file.notes ? (
-                  <p className="text-[11px] text-muted truncate mt-0.5">
+                  <p className="text-[11px] text-muted truncate max-w-xs sm:max-w-sm mt-0.5">
                     {file.notes}
                   </p>
                 ) : null}
               </div>
             </div>
 
-            {/* Right: Meta Details */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted sm:shrink-0">
+            {/* Right: Meta Details & Actions */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-muted sm:shrink-0">
               <span className="inline-flex items-center gap-1 tabular-nums">
                 <HardDrive aria-hidden="true" className="h-3 w-3 text-slate-400" />
                 {formatFileSize(file.sizeBytes)}
@@ -111,6 +125,50 @@ export function CategoryFileList({ files, categoryLabel }: CategoryFileListProps
                   {file.uploadedBy}
                 </span>
               ) : null}
+
+              {/* Action Toolbar */}
+              <div className="flex items-center gap-1 border-l border-border pl-2 sm:pl-3">
+                {onPreview ? (
+                  <button
+                    type="button"
+                    onClick={() => onPreview(file)}
+                    title="Preview working paper"
+                    aria-label={`Preview ${file.name}`}
+                    className="rounded p-1 text-slate-500 hover:bg-surface-subtle hover:text-accent transition-colors"
+                  >
+                    <Eye aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+
+                {onDownload ? (
+                  <button
+                    type="button"
+                    onClick={() => onDownload(file)}
+                    title="Download working paper"
+                    aria-label={`Download ${file.name}`}
+                    className="rounded p-1 text-slate-500 hover:bg-surface-subtle hover:text-accent transition-colors"
+                  >
+                    <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+
+                {onDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => onDelete(file)}
+                    disabled={isPeriodClosed}
+                    title={isPeriodClosed ? "Period closed" : "Delete working paper"}
+                    aria-label={`Delete ${file.name}`}
+                    className={`rounded p-1 transition-colors ${
+                      isPeriodClosed
+                        ? "cursor-not-allowed opacity-30 text-slate-400"
+                        : "text-slate-500 hover:bg-danger-soft hover:text-danger"
+                    }`}
+                  >
+                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         );

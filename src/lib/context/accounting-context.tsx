@@ -22,6 +22,13 @@ import {
 } from "@/types";
 import { IAccountingService } from "@/lib/services/accounting-service";
 import { defaultAccountingService } from "@/lib/services/mock-accounting-service";
+import { firebaseAccountingService } from "@/lib/services/firebase-accounting-service";
+
+const activeDefaultService: IAccountingService =
+  typeof process !== "undefined" &&
+  process.env.NEXT_PUBLIC_DATA_SOURCE === "mock"
+    ? defaultAccountingService
+    : firebaseAccountingService;
 
 interface AccountingContextValue {
   service: IAccountingService;
@@ -50,8 +57,15 @@ interface AccountingContextValue {
     monthProjectId: string,
     category?: FileCategory
   ) => Promise<FileItem[]>;
-  uploadFile: (input: UploadFileInput) => Promise<FileItem>;
-  deleteFile: (fileId: string) => Promise<void>;
+  uploadFile: (
+    input: UploadFileInput,
+    onProgress?: (percentage: number) => void
+  ) => Promise<FileItem>;
+  deleteFile: (
+    fileId: string,
+    clientId?: string,
+    monthProjectId?: string
+  ) => Promise<void>;
   resetToSeed: () => Promise<void>;
 }
 
@@ -59,7 +73,7 @@ const AccountingContext = createContext<AccountingContextValue | null>(null);
 
 export function AccountingProvider({
   children,
-  service = defaultAccountingService,
+  service = activeDefaultService,
 }: {
   children: React.ReactNode;
   service?: IAccountingService;
@@ -173,8 +187,11 @@ export function AccountingProvider({
   );
 
   const uploadFile = useCallback(
-    async (input: UploadFileInput) => {
-      const file = await service.uploadFile(input);
+    async (
+      input: UploadFileInput,
+      onProgress?: (percentage: number) => void
+    ) => {
+      const file = await service.uploadFile(input, onProgress);
       await refreshData();
       return file;
     },
@@ -182,8 +199,8 @@ export function AccountingProvider({
   );
 
   const deleteFile = useCallback(
-    async (fileId: string) => {
-      await service.deleteFile(fileId);
+    async (fileId: string, clientId?: string, monthProjectId?: string) => {
+      await service.deleteFile(fileId, clientId, monthProjectId);
       await refreshData();
     },
     [service, refreshData]

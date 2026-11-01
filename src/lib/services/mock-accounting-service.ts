@@ -328,8 +328,19 @@ export class MockAccountingService implements IAccountingService {
     });
   }
 
-  async uploadFile(input: UploadFileInput): Promise<FileItem> {
-    await simulateLatency();
+  async uploadFile(
+    input: UploadFileInput,
+    onProgress?: (percentage: number) => void
+  ): Promise<FileItem> {
+    if (onProgress) {
+      onProgress(30);
+      await new Promise((r) => setTimeout(r, 40));
+      onProgress(70);
+      await new Promise((r) => setTimeout(r, 40));
+      onProgress(100);
+    } else {
+      await simulateLatency();
+    }
     const files = this.loadFiles();
     const newId = `file-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const now = new Date().toISOString();
@@ -369,7 +380,13 @@ export class MockAccountingService implements IAccountingService {
     return newFile;
   }
 
-  async deleteFile(fileId: string): Promise<void> {
+  async deleteFile(
+    fileId: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _clientId?: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _monthProjectId?: string
+  ): Promise<void> {
     await simulateLatency();
     const files = this.loadFiles();
     const targetFile = files.find((f) => f.id === fileId);

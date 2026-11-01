@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Calendar, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -78,6 +78,16 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return () => {
       isCancelled = true;
     };
+  }, [client, monthProject, getFiles]);
+
+  const handleRefreshFiles = useCallback(async () => {
+    if (!client || !monthProject) return;
+    try {
+      const fetched = await getFiles(client.id, monthProject.id);
+      setFiles(fetched);
+    } catch {
+      toast.error("Failed to refresh working papers.");
+    }
   }, [client, monthProject, getFiles]);
 
   // Handle status transitions
@@ -211,6 +221,8 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
           <CategoryFolderExplorer
             monthProject={monthProject}
             files={files}
+            clientName={client.name}
+            onRefreshFiles={handleRefreshFiles}
           />
         )}
       </div>
