@@ -1,42 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  ArrowLeft,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  Plus,
-} from "lucide-react";
+import { ArrowLeft, ChevronRight, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { MonthProject } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
-import { ClientProfileHeader } from "./client-profile-header";
-import { MonthProjectsList } from "@/components/months/month-projects-list";
 import { AddMonthProjectModal } from "@/components/months/add-month-project-modal";
-import { EditClientModal } from "./edit-client-modal";
+import { DeleteProjectModal } from "@/components/months/delete-project-modal";
 
 interface ClientDetailDashboardProps {
   clientId: string;
 }
 
 export function ClientDetailDashboard({ clientId }: ClientDetailDashboardProps) {
-  const {
-    clients,
-    monthProjects,
-    isLoading,
-    setActiveClientId,
-    setActiveMonthProjectId,
-  } = useAccounting();
+  const { clients, monthProjects, isLoading, deleteMonthProject } = useAccounting();
 
-  const [addMonthOpen, setAddMonthOpen] = useState(false);
-  const [editClientOpen, setEditClientOpen] = useState(false);
-
-  // Sync active client selection in context so sidebar highlights properly
-  useEffect(() => {
-    setActiveClientId(clientId);
-    setActiveMonthProjectId(null);
-  }, [clientId, setActiveClientId, setActiveMonthProjectId]);
+  const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<MonthProject | null>(null);
 
   const client = useMemo(() => {
     return clients.find((c) => c.id === clientId) || null;
@@ -46,147 +27,148 @@ export function ClientDetailDashboard({ clientId }: ClientDetailDashboardProps) 
     return monthProjects.filter((p) => p.clientId === clientId);
   }, [monthProjects, clientId]);
 
-  const metrics = useMemo(() => {
-    const total = clientProjects.length;
-    const open = clientProjects.filter((p) => p.status === "open").length;
-    const inReview = clientProjects.filter((p) => p.status === "in_review").length;
-    const reconciledOrClosed = clientProjects.filter(
-      (p) => p.status === "reconciled" || p.status === "closed"
-    ).length;
-
-    return { total, open, inReview, reconciledOrClosed };
-  }, [clientProjects]);
+  const handleDeleteConfirm = async () => {
+    if (!projectToDelete) return;
+    try {
+      await deleteMonthProject(projectToDelete.id);
+      toast.success("Project deleted", {
+        description: `${projectToDelete.projectType} has been removed.`,
+      });
+    } catch {
+      toast.error("Failed to delete project.");
+    }
+  };
 
   if (isLoading) {
     return (
-      <div className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8">
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-accent" />
-          Loading client profile &amp; monthly cycles...
-        </div>
+      <div className="rounded border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
+        Loading client...
       </div>
     );
   }
 
   if (!client) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-5 py-16 sm:px-8">
-        <div className="rounded-xl border border-border bg-surface p-8 text-center shadow-xs">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger">
-            <Calendar aria-hidden="true" className="h-6 w-6" />
-          </div>
-          <h2 className="mt-4 text-lg font-semibold text-foreground">
-            Client Not Found
-          </h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted">
-            The client with identifier <code className="font-mono text-xs">{clientId}</code> could
-            not be found in the current workspace. It may have been deleted or archived.
-          </p>
-          <div className="mt-6">
-            <Link
-              href="/clients"
-              className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
-            >
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-              Return to Client Directory
-            </Link>
-          </div>
-        </div>
+      <div className="rounded border border-zinc-200 bg-white p-8 text-center">
+        <h2 className="text-base font-semibold text-zinc-900">Client Not Found</h2>
+        <p className="mt-1 text-sm text-zinc-500">
+          The requested client does not exist or may have been removed.
+        </p>
+        <Link
+          href="/clients"
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Clients
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:py-10">
-      {/* Client Profile Header Card */}
-      <ClientProfileHeader
-        client={client}
-        onEdit={() => setEditClientOpen(true)}
-        onAddMonth={() => setAddMonthOpen(true)}
-      />
+    <div>
+      {/* Quiet Back Link */}
+      <div className="mb-4">
+        <Link
+          href="/clients"
+          className="inline-flex items-center gap-1.5 text-xs text-zinc-500 transition-colors hover:text-zinc-900"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Clients</span>
+        </Link>
+      </div>
 
-      {/* Monthly Accounting Cycles Section */}
-      <section className="mt-10">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                Monthly Accounting Cycles
-              </h2>
-              <span className="rounded-full bg-surface-subtle px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-700">
-                {metrics.total}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-muted">
-              Chronological financial periods, close statuses, and categorized client working papers.
-            </p>
-          </div>
+      {/* Page Header: Client Name + Single Primary CTA */}
+      <div className="flex items-center justify-between pb-8">
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+          {client.name}
+        </h1>
+        <button
+          type="button"
+          onClick={() => setAddProjectOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
+        >
+          <Plus className="h-4 w-4" />
+          <span>New Project</span>
+        </button>
+      </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setAddMonthOpen(true)}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-accent px-3.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
-            >
-              <Plus aria-hidden="true" className="h-4 w-4" />
-              Add Month Project
-            </button>
-          </div>
+      {/* Projects List Container */}
+      {clientProjects.length === 0 ? (
+        <div className="rounded border border-zinc-200 bg-white p-12 text-center">
+          <p className="text-sm font-medium text-zinc-900">No projects for {client.name}</p>
+          <p className="mt-1 text-sm text-zinc-500">
+            Create an engagement or tax filing project to store client documents.
+          </p>
+          <button
+            type="button"
+            onClick={() => setAddProjectOpen(true)}
+            className="mt-4 inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Create Project
+          </button>
         </div>
+      ) : (
+        <div className="divide-y divide-zinc-200 rounded border border-zinc-200 bg-white">
+          {clientProjects.map((project) => {
+            const projectLink = `/clients/${client.id}/months/${project.id}`;
 
-        {/* Quick Summary Pill Bar */}
-        {clientProjects.length > 0 ? (
-          <div className="mt-4 flex flex-wrap gap-2.5 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-slate-600">
-              <Calendar aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" />
-              Total Periods:{" "}
-              <strong className="text-foreground">{metrics.total}</strong>
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200/60 bg-emerald-50/70 px-2.5 py-1 text-emerald-800">
-              <Clock aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600" />
-              Active / Open:{" "}
-              <strong className="text-emerald-900">{metrics.open}</strong>
-            </span>
-            {metrics.inReview > 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200/60 bg-amber-50/70 px-2.5 py-1 text-amber-800">
-                <Clock aria-hidden="true" className="h-3.5 w-3.5 text-amber-600" />
-                In Review:{" "}
-                <strong className="text-amber-900">{metrics.inReview}</strong>
-              </span>
-            ) : null}
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-200/60 bg-blue-50/70 px-2.5 py-1 text-blue-800">
-              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-blue-600" />
-              Reconciled / Closed:{" "}
-              <strong className="text-blue-900">
-                {metrics.reconciledOrClosed}
-              </strong>
-            </span>
-          </div>
-        ) : null}
+            return (
+              <div
+                key={project.id}
+                className="group flex items-center justify-between px-5 py-4 transition-colors hover:bg-zinc-50"
+              >
+                <Link
+                  href={projectLink}
+                  className="flex flex-1 items-center gap-3 text-sm font-medium text-zinc-900"
+                >
+                  <span>{project.projectType}</span>
+                </Link>
 
-        {/* Chronological List */}
-        <div className="mt-4">
-          <MonthProjectsList
-            clientId={client.id}
-            projects={clientProjects}
-            onAdd={() => setAddMonthOpen(true)}
-          />
+                <div className="flex items-center gap-6">
+                  <span className="text-sm tabular-nums text-zinc-500">
+                    {project.projectTime}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProjectToDelete(project);
+                    }}
+                    className="text-xs text-zinc-400 opacity-0 transition-all hover:text-rose-600 group-hover:opacity-100"
+                    title="Delete project"
+                  >
+                    Delete
+                  </button>
+
+                  <Link href={projectLink} className="text-zinc-400 hover:text-zinc-700">
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
         </div>
-      </section>
+      )}
 
-      {/* Modals */}
+      {/* Scoped Add Project Modal */}
       <AddMonthProjectModal
-        open={addMonthOpen}
-        onClose={() => setAddMonthOpen(false)}
+        open={addProjectOpen}
+        onClose={() => setAddProjectOpen(false)}
         client={client}
-        existingProjects={clientProjects}
       />
 
-      <EditClientModal
-        open={editClientOpen}
-        client={client}
-        onClose={() => setEditClientOpen(false)}
-      />
+      {/* Delete Project Modal */}
+      {projectToDelete && (
+        <DeleteProjectModal
+          isOpen={true}
+          onClose={() => setProjectToDelete(null)}
+          onConfirm={handleDeleteConfirm}
+          projectName={`${client.name} · ${projectToDelete.projectType}`}
+        />
+      )}
     </div>
   );
 }

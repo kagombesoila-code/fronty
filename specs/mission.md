@@ -1,76 +1,78 @@
 # Product Mission & Vision
 
 ## 1. Executive Summary
-This project is the **frontend workspace** for an accounting firm document management platform. It organizes client financial records into an intuitive, chronological, and categorical hierarchy—enabling accounting professionals to manage clients, track monthly accounting cycles, and navigate financial documents with zero friction.
+This project is a **clean, straightforward frontend workspace** for managing accounting clients, their projects, and project files. Rather than overwhelming users with complex dashboards, lengthy client profiles, or synthetic aggregate tax/file metrics, the application focuses on rapid, zero-friction navigation across two core views—**Projects** and **Clients**—with direct file management and instant document previews.
 
-> **Scope Note**: 
-> * **Backend Decoupling**: Backend services (Cloud Firestore, Firebase Storage, and server logic) are being developed in a separate project and will be integrated into this frontend repository once complete.
-> * **AI Deferred**: AI collaboration and document intelligence features are deferred for a future milestone and are excluded from the current scope.
+> **Scope Note**:
+> * **Existing Tech & Backend Architecture Preserved**: The Next.js 16 (App Router), React 19, Tailwind CSS v4, and typed service abstraction (`IAccountingService` with Mock & Firebase adapters) remain intact.
+> * **Radical Frontend Simplification**: Complex per-page chrome, lengthy client descriptions, category subfolder mazes, aggregate file counters, and aggregate tax payable widgets are explicitly removed.
 
 ---
 
 ## 2. Target Audience & Core Problem
 
 ### Primary Audience
-* **Accounting Firms & CPAs**: Certified Public Accountants managing multiple corporate and individual accounts.
-* **Bookkeepers & Financial Controllers**: Professionals responsible for month-end close, reconciliation, tax prep, and financial statement assembly.
-* **Audit & Advisory Teams**: Staff requiring rapid retrieval and verification of source financial documentation.
+* **Accountants, CPAs & Bookkeepers**: Professionals who need a fast, uncluttered workspace to organize work by client and project and inspect client files immediately.
 
 ### The Problem
-* **Disorganized Document Sprawl**: Client files arrive scattered across emails, chat apps, and disconnected cloud drives without consistent folder hierarchies.
-* **Repetitive Monthly Cycle Chaos**: Accounting work is inherently calendar-driven (monthly reconciliations, quarterly filings, annual closes). Standard cloud drives do not map natively to recurring month projects.
-* **Complex Multi-Client Navigation**: Accountants waste significant time jumping between fragmented folders rather than having a unified dashboard organized by client and month.
+* **Over-Engineered Interfaces**: Heavy dashboards with aggregate KPI cards, multi-field client banners, and deep nested folder trees slow down daily work.
+* **Scattered Project Files**: Accountants simply need to create a project (defined by its **time**, **type**, and **client**), drop files into it, and preview those files in place.
 
 ---
 
-## 3. Product Vision & Value Proposition
+## 3. Product Vision & Navigation Model
 
-### Structured Period-Based Hierarchy
-Replace ad-hoc folders with an opinionated, accountant-first data structure:
-```
-Client (User)
-  └── Month Project (e.g., 2026-10 / October 2026)
-        └── Category / File Type (Bank Statements, Invoices, Receipts, Payroll, Tax Forms)
-              └── Files (PDFs, Spreadsheets, Scans, Images)
-```
+### Two-Tab Top-Level Architecture & Single Main CTA Per Page
+Each screen features **strictly one primary Call-To-Action (CTA)** and provides the ability to **delete any item** (client, project, or document):
+1. **Projects Tab (`/`)**:
+   * Displays all projects across clients in a clean, uniform list, with an option to delete any project.
+   * **Single Main CTA**: **`+ New Project`** — opens a modal where the user specifies:
+     * **Client Name**
+     * **Project Time** (e.g., `"October 2026"`, `"2026-10"`, or `"Q4 2026"`)
+     * **Project Type** (e.g., `"Tax Filing"`, `"Monthly Bookkeeping"`, `"Payroll"`, `"Audit"`, `"Advisory"`)
+2. **Clients Tab (`/clients`)**:
+   * Displays all clients as a clean, simple list without lengthy descriptions or bloated metadata cards, with an option to delete any client.
+   * **Single Main CTA**: **`+ New Client`**.
 
-### Core Frontend Workflows
-* **Client Management**: Create, view, search, edit, and delete clients (users) with full contact details and fiscal metadata.
-* **Month Project Cycles**: Create and track monthly accounting projects for each client (e.g., "October 2026"), complete with status indicators (`Open`, `In Review`, `Reconciled`, `Closed`).
-* **Categorized Folder System**: Instant compartmentalization into financial categories (Bank Statements, Invoices, Receipts, Payroll, Tax, General).
-* **File Management & Uploads**: Intuitive drag-and-drop file upload interfaces, file lists, and preview components ready for backend connection.
+### Straightforward Drill-Down Flow
+```text
+Clients Tab (List of Clients | Main CTA: "+ New Client" | Delete any client)
+  └── Open a Client → List of Projects for that Client (Main CTA: "+ New Project" | Delete any project)
+        └── Open a Project → List of Documents/Files (Main CTA: "+ New Documents" | Delete any document)
+              └── Open a File → Direct Preview of the File
+```
+*(Opening a project directly from the **Projects Tab** navigates to the exact same Nested Project view with the **`+ New Documents`** main CTA.)*
 
 ---
 
 ## 4. Key Domain Entities
 
-1. **Client (User)**:
-   * Represents an entity or individual for whom the accounting firm provides services.
-   * Attributes: Business name, contact person, email, phone, tax ID, fiscal year end, status (`active` / `archived`), internal notes.
-   * Capabilities: Full CRUD (Create, Read, Update, Delete).
+1. **Client**:
+   * Lightweight representation of a client entity.
+   * Focuses on the **Client Name** (with minimal optional contact info). No lengthy client descriptions or aggregate metric banners on client pages.
 
-2. **Month Project**:
-   * Represents a fiscal period or monthly accounting cycle for a specific client (e.g., "October 2026").
-   * Attributes: Period identifier (`YYYY-MM`), human-readable label, status (`open`, `in_review`, `reconciled`, `closed`), target close date.
-   * Container for all monthly financial activities and categorized folders.
+2. **Project**:
+   * Represents a concrete unit of work for a client.
+   * Core fields:
+     * **Client Name** (`clientId` & `clientName`)
+     * **Project Time** (`projectTime` — e.g., `"October 2026"` / `"2026-10"`)
+     * **Project Type** (`projectType` — e.g., `"Tax Filing"`, `"Bookkeeping"`, `"Payroll"`, `"Audit"`)
+   * Acts as a direct container for files.
 
-3. **File Category (File Type)**:
-   * Standardized accounting classifications within a month project:
-     * **Bank Statements** (checking, savings, credit cards)
-     * **Invoices** (accounts payable, accounts receivable)
-     * **Receipts & Expenses** (operational expenses, petty cash)
-     * **Payroll Records** (pay stubs, tax withholdings, summary reports)
-     * **Tax & Compliance Documents** (filings, notices, W-9/W-2/1099)
-     * **General / Working Papers** (spreadsheets, trial balances, accountant notes)
-
-4. **File**:
-   * Financial document artifact with metadata: file name, original name, category, file size, MIME type, upload timestamp, and status.
+3. **File**:
+   * Stored directly inside a Project and shown in a flat, scannable list.
+   * **Expected & Supported File Types**:
+     * **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
+     * **PDFs**: `.pdf`
+     * **Excel & Macro-Enabled Excel**: `.xlsx`, `.xlsm`, `.xls`, `.csv`
+     * **Word Documents (Docs)**: `.docx`, `.doc`
+   * Clicking any file opens a dedicated **File Preview** right in the workspace.
 
 ---
 
 ## 5. Success Criteria & Guiding Principles
 
-* **Speed & Usability**: A clean, distraction-free interface where an accountant can jump to any client's monthly folder within two clicks.
-* **Backend Integration Readiness**: Clean abstraction layer (typed service contracts) so that swapping the local mock data layer with the external backend takes minimal effort.
-* **Deterministic Organization**: File categorization is enforced at upload time, preventing unorganized "junk drawer" uploads.
-* **Resilient State Management**: Responsive feedback, optimistic updates, and clean loading/empty states across all screens.
+* **Simplicity First**: Every screen has one clear purpose—a list of clients, a list of projects, a list of files, or a file preview.
+* **No Aggregate Bloat**: No aggregate file breakdowns, no aggregate tax payable widgets, and no lengthy client profile headers.
+* **Fast Project & File Creation**: Creating a project takes seconds (Client Name + Project Time + Project Type), and adding files to a project is always one click or drag-and-drop away.
+* **High-Fidelity Visual Restraint**: Generous whitespace, strong typographic hierarchy, uniform list rows, and zero AI-template visual clutter.

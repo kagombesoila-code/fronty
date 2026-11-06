@@ -155,8 +155,15 @@ export class MockAccountingService implements IAccountingService {
     const now = new Date().toISOString();
 
     const newClient: Client = {
-      ...input,
       id: newId,
+      name: input.name,
+      contactPerson: input.contactPerson || "",
+      email: input.email || "",
+      phone: input.phone || "",
+      taxId: input.taxId || "",
+      fiscalYearEnd: input.fiscalYearEnd || "12-31",
+      status: input.status || "active",
+      notes: input.notes || "",
       createdAt: now,
       updatedAt: now,
     };
@@ -210,37 +217,50 @@ export class MockAccountingService implements IAccountingService {
   async getMonthProjects(clientId?: string): Promise<MonthProject[]> {
     await simulateLatency();
     const projects = this.loadMonthProjects();
+    const clients = this.loadClients();
+    const clientMap = new Map(clients.map((c) => [c.id, c.name]));
+
+    const hydrated = projects.map((p) => ({
+      ...p,
+      clientName: p.clientName || clientMap.get(p.clientId) || "Unknown Client",
+      projectTime: p.projectTime || p.periodLabel || `${p.year}-${p.month}`,
+      projectType: p.projectType || "Monthly Bookkeeping",
+    }));
+
     if (clientId) {
-      return projects.filter((p) => p.clientId === clientId);
+      return hydrated.filter((p) => p.clientId === clientId);
     }
-    return projects;
+    return hydrated;
   }
 
   async getMonthProjectById(id: string): Promise<MonthProject | null> {
     await simulateLatency();
     const projects = this.loadMonthProjects();
-    return projects.find((p) => p.id === id) || null;
+    const p = projects.find((proj) => proj.id === id || proj.periodKey === id) || null;
+    if (!p) return null;
+    const clients = this.loadClients();
+    const client = clients.find((c) => c.id === p.clientId);
+    return {
+      ...p,
+      clientName: p.clientName || client?.name || "Unknown Client",
+      projectTime: p.projectTime || p.periodLabel || `${p.year}-${p.month}`,
+      projectType: p.projectType || "Monthly Bookkeeping",
+    };
   }
 
   async createMonthProject(input: CreateMonthProjectInput): Promise<MonthProject> {
     await simulateLatency();
     const projects = this.loadMonthProjects();
+    const clients = this.loadClients();
+    const client = clients.find((c) => c.id === input.clientId);
+    const clientName = input.clientName || client?.name || "Client";
 
-    const periodKey = `${input.year}-${String(input.month).padStart(2, "0")}`;
-    const dateObj = new Date(input.year, input.month - 1, 1);
-    const periodLabel =
-      input.periodLabel ||
-      dateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const year = input.year || new Date().getFullYear();
+    const month = input.month || new Date().getMonth() + 1;
+    const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+    const periodLabel = input.periodLabel || input.projectTime || `${year}-${month}`;
 
-    // Check for duplicate period for this client
-    const duplicate = projects.find(
-      (p) => p.clientId === input.clientId && p.periodKey === periodKey
-    );
-    if (duplicate) {
-      throw new Error(`Month project for ${periodLabel} already exists for this client.`);
-    }
-
-    const newId = `mp-${input.clientId.replace("client-", "")}-${periodKey}`;
+    const newId = `mp-${input.clientId.replace("client-", "")}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
 
     const emptyCounts: MonthProjectFileCounts = {
@@ -256,12 +276,15 @@ export class MockAccountingService implements IAccountingService {
     const newProject: MonthProject = {
       id: newId,
       clientId: input.clientId,
-      year: input.year,
-      month: input.month,
+      clientName,
+      projectTime: input.projectTime || periodLabel,
+      projectType: input.projectType || "Tax Filing",
+      year,
+      month,
       periodLabel,
       periodKey,
       status: input.status || "open",
-      targetCloseDate: input.targetCloseDate,
+      targetCloseDate: input.targetCloseDate || now.split("T")[0],
       fileCounts: emptyCounts,
       notes: input.notes,
       createdAt: now,
@@ -350,7 +373,7 @@ export class MockAccountingService implements IAccountingService {
       clientId: input.clientId,
       monthProjectId: input.monthProjectId,
       name: input.name,
-      category: input.category,
+      category: input.category || "general",
       sizeBytes: input.sizeBytes,
       mimeType: input.mimeType,
       storagePath:
@@ -371,7 +394,8 @@ export class MockAccountingService implements IAccountingService {
     if (pIdx !== -1) {
       const p = projects[pIdx];
       const counts = { ...p.fileCounts };
-      counts[input.category] = (counts[input.category] || 0) + 1;
+      const cat = input.category || "general";
+      counts[cat] = (counts[cat] || 0) + 1;
       counts.total = (counts.total || 0) + 1;
       projects[pIdx] = { ...p, fileCounts: counts, updatedAt: now };
       this.saveMonthProjects(projects);

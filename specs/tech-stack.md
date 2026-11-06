@@ -1,17 +1,13 @@
 # Technical Stack & System Architecture
 
 ## 1. Overview
-This repository hosts the **frontend web application** for the accounting firm platform. It is engineered with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS v4**.
+This repository hosts the **frontend web application** for the accounting workspace. It is built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS v4**, using a clean service abstraction layer (`src/lib/services/`) backed by both a local reactive mock store (`MockAccountingService`) and a Firebase Cloud Firestore / Storage adapter (`FirebaseAccountingService`).
 
-> **Architecture & Scope Notice**:
-> * **Backend Decoupled**: The backend (Cloud Firestore collections, Firebase Storage buckets, authentication, and security rules) is implemented in a separate project and will be brought in for integration upon completion.
-> * **AI Excluded for Now**: AI collaboration components and endpoints are deferred and not included in this phase.
-> * **Service Layer Abstraction**: The frontend communicates through a strongly typed service abstraction layer (`src/lib/services/`). During standalone development, this layer is backed by a reactive mock store that mirrors the exact target Firestore schema. Switching to the live backend later will only require swapping the service adapter without changing any UI components.
-
-```
+```text
 ┌────────────────────────────────────────────────────────┐
-│                   Next.js 16 (App Router)             │
+│                   Next.js 16 (App Router)              │
 │        React 19 • Tailwind CSS v4 • Lucide Icons       │
+│        Two-Tab Workspace: [ Projects ]  [ Clients ]    │
 └───────────────────────────┬────────────────────────────┘
                             │
                             ▼
@@ -19,142 +15,151 @@ This repository hosts the **frontend web application** for the accounting firm p
  │               Service Abstraction Layer               │
  │           (`src/lib/services/accounting-service.ts`)  │
  └─────────────┬───────────────────────────┬─────────────┘
-               │ (Current Standalone)      │ (Future Integration)
+               │ (Mock Mode)               │ (Firebase Mode)
                ▼                           ▼
  ┌───────────────────────────┐   ┌───────────────────────────┐
- │    Local Reactive Store   │   │  External Firebase Backend│
- │  - In-memory / Mock State │   │  - Cloud Firestore        │
- │  - Simulated Latency      │   │  - Firebase Cloud Storage │
- │  - Mirrors Firestore Schem│   │  - Auth & Admin SDK       │
+ │    Local Reactive Store   │   │  Firebase Backend         │
+ │  - In-memory / LocalStore │   │  - Cloud Firestore        │
+ │  - Instant Seeding        │   │  - Firebase Cloud Storage │
  └───────────────────────────┘   └───────────────────────────┘
 ```
 
 ---
 
-## 2. Frontend Layer
+## 2. Frontend Layer (Existing Stack Preserved)
 
-* **Framework**: Next.js 16.4+ (React 19, App Router)
+* **Framework**: Next.js 16 (React 19, App Router)
 * **Language**: TypeScript 5+ (Strict mode enabled)
-* **Styling**: Tailwind CSS v4 (`@tailwindcss/turbopack`)
-* **Component Primitives & UI**:
-  * Headless, accessible UI components
-  * **Icons**: `lucide-react` for folders, documents, status badges, and actions
-  * **Notifications**: `sonner` for toast notifications (e.g., "Client created", "File uploaded")
-  * **Dialogs & Modals**: Focus-trapped, accessible modals for adding/editing clients and month projects
+* **Styling**: Tailwind CSS v4 (`@tailwindcss/postcss`), governed by the High-Fidelity & Anti-Slop Design Constitution (`specs/constitution.md`)
+* **UI & Primitives**:
+  * **Navigation**: Clean top-level tab switcher between **Projects** and **Clients**, plus minimal back-link breadcrumbs when drilling into a Client or Project.
+  * **One Main CTA Per Page**:
+    * **Projects Page (`/`)**: `+ New Project`
+    * **Clients Page (`/clients`)**: `+ New Client`
+    * **Client Detail Page (`/clients/[clientId]`)**: `+ New Project`
+    * **Nested Project Page (`/clients/[clientId]/months/[monthId]`)**: `+ New Documents`
+  * **Lists & Deletion**: Uniform, single-column list rows for Clients, Projects, and Documents, each with a quiet, accessible **Delete** option (with confirmation) to delete any Client, Project, or Document.
+  * **Icons**: `lucide-react` for file-type indicators (Images, PDFs, Macro Excel, Docs) and row delete/preview actions.
+  * **Notifications**: `sonner` for concise toast feedback ("Client created", "Project created", "Documents added", "Item deleted").
+  * **Modals & Previews**: Accessible modal dialogs for `New Client`, `New Project`, `New Documents`, Delete Confirmation, and File Preview.
 * **State Management**:
-  * React Server Components for initial page shells
-  * Client Components with React 19 hooks (`useTransition`, `useOptimistic`, `useState`)
-  * Local state / React Context for active client and navigation state
+  * `AccountingProvider` React Context (`src/lib/context/accounting-context.tsx`) wrapping `IAccountingService`.
 
 ---
 
-## 3. Data Schema Contract (Firestore Collection Format)
+## 3. Data Schema & Domain Models
 
-The service layer contracts mirror the exact Firestore collection hierarchy designed for the backend:
+The data schema retains compatibility with the existing Firestore hierarchy (`clients/{clientId}/monthProjects/{projectId}/files/{fileId}`) while simplifying the frontend domain around **Clients**, **Projects** (with `projectTime`, `projectType`, and `clientName`), and **Files** directly inside each project.
 
-```
-clients (collection)
-  └── {clientId} (document)
-        └── monthProjects (subcollection)
-              └── {monthProjectId} (document)
-                    └── files (subcollection)
-                          └── {fileId} (document)
-```
-
-### TypeScript Data Models
-
-#### 1. Client (`src/types/client.ts`)
+### 1. Client (`src/types/client.ts`)
+Simplified to prioritize the client name and essential list rendering without requiring lengthy descriptions or aggregate metrics:
 ```typescript
+export type ClientStatus = "active" | "archived";
+
 export interface Client {
   id: string;                      // Unique ID
-  name: string;                    // Business or Client display name (e.g., "Acme Logistics LLC")
-  contactPerson?: string;          // Main contact full name (e.g., "Jane Smith")
-  email: string;                   // Contact email address
-  phone?: string;                  // Contact phone number
-  taxId?: string;                  // EIN / Tax ID / Social Security (e.g., "XX-XXXXXXX")
-  fiscalYearEnd?: string;          // E.g., "12-31" (MM-DD)
-  status: "active" | "archived";   // Operational status
-  notes?: string;                  // Accountant internal notes
-  createdAt: string;               // ISO 8601 string / Timestamp
+  name: string;                    // Client display name (e.g., "Acme Logistics LLC")
+  contactPerson?: string;          // Optional contact name
+  email?: string;                  // Optional contact email
+  phone?: string;                  // Optional phone
+  status?: ClientStatus;           // Defaults to "active"
+  createdAt: string;
   updatedAt: string;
 }
 
-export type CreateClientInput = Omit<Client, "id" | "createdAt" | "updatedAt">;
-export type UpdateClientInput = Partial<CreateClientInput>;
+export interface CreateClientInput {
+  name: string;
+  contactPerson?: string;
+  email?: string;
+  phone?: string;
+}
 ```
 
-#### 2. Month Project (`src/types/month-project.ts`)
+### 2. Project (`src/types/month-project.ts`)
+Each project captures **Project Time**, **Project Type**, and **Client Name** (alongside backward-compatible period fields for the existing service adapters):
 ```typescript
-export type MonthProjectStatus = "open" | "in_review" | "reconciled" | "closed";
+export type ProjectType =
+  | "Bookkeeping"
+  | "Tax Filing"
+  | "Payroll"
+  | "Audit"
+  | "Advisory"
+  | string;
 
 export interface MonthProject {
-  id: string;                      // E.g., "2026-10" or unique ID
+  id: string;                      // Unique project ID
   clientId: string;                // Parent client ID reference
-  year: number;                    // E.g., 2026
-  month: number;                   // 1 - 12 (10 for October)
-  label: string;                   // "October 2026"
-  status: MonthProjectStatus;
-  targetCloseDate?: string;
-  fileCounts: {
-    total: number;
-    bankStatements: number;
-    invoices: number;
-    receipts: number;
-    payroll: number;
-    tax: number;
-    general: number;
-  };
+  clientName: string;              // Display name of the client (e.g., "Acme Logistics LLC")
+  projectTime: string;             // Project time / period (e.g., "October 2026" or "2026-10")
+  projectType: ProjectType;        // Project type (e.g., "Tax Filing", "Monthly Bookkeeping")
+  year?: number;                   // Retained for backward-compatible storage
+  month?: number;                  // Retained for backward-compatible storage
+  periodLabel: string;             // Mirrors projectTime for display compatibility
   createdAt: string;
   updatedAt: string;
 }
 
 export interface CreateMonthProjectInput {
   clientId: string;
-  year: number;
-  month: number;
-  status?: MonthProjectStatus;
-  targetCloseDate?: string;
+  clientName?: string;
+  projectTime: string;             // e.g., "October 2026"
+  projectType: ProjectType;        // e.g., "Tax Filing"
+  year?: number;
+  month?: number;
 }
 ```
 
-#### 3. File & Categories (`src/types/file-item.ts`)
-```typescript
-export type FileCategory = 
-  | "bank_statements"
-  | "invoices"
-  | "receipts"
-  | "payroll"
-  | "tax"
-  | "general";
+### 3. File Item & Supported File Formats (`src/types/file-item.ts`)
+Files belong directly to a project and support **Images**, **PDFs**, **Excel & Macro-Enabled Excel**, and **Word Documents**:
 
-export interface CategoryMeta {
-  key: FileCategory;
-  label: string;
-  description: string;
-  iconName: string;
-}
+```typescript
+export type SupportedFileKind =
+  | "image"        // .png, .jpg, .jpeg, .webp, .gif
+  | "pdf"          // .pdf
+  | "excel_macro"  // .xlsm, .xlsb
+  | "excel"        // .xlsx, .xls, .csv
+  | "doc";         // .docx, .doc
+
+export const ALLOWED_FILE_EXTENSIONS = [
+  // Images
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  // PDFs
+  ".pdf",
+  // Excel & Macro-Enabled Excel
+  ".xlsx",
+  ".xlsm",
+  ".xls",
+  ".xlsb",
+  ".csv",
+  // Word Documents
+  ".docx",
+  ".doc",
+] as const;
 
 export interface FileItem {
   id: string;                      // Unique file ID
   clientId: string;                // Parent client ID
-  monthProjectId: string;          // Parent month project ID
-  name: string;                    // Sanitized display name (e.g., "Chase_Operating_Oct2026.pdf")
-  originalName: string;            // Original filename from user system
-  storagePath: string;             // Storage path convention
-  downloadURL: string;             // Access / preview URL
-  category: FileCategory;          // Assigned financial category
-  size: number;                    // File size in bytes
-  mimeType: string;                // E.g., "application/pdf"
-  uploadedBy: string;              // User / Accountant name or email
-  createdAt: string;
-  updatedAt: string;
+  monthProjectId: string;          // Parent project ID
+  name: string;                    // Display filename (e.g., "Q3_Tax_Model.xlsm")
+  sizeBytes: number;               // File size in bytes
+  mimeType: string;                // MIME type
+  storagePath: string;             // Storage path
+  downloadUrl: string;             // Object URL or Firebase Storage URL for preview/download
+  uploadedBy: string;              // Uploader identifier
+  uploadedAt: string;              // ISO timestamp
 }
 
 export interface UploadFileInput {
+  file?: File;
   clientId: string;
   monthProjectId: string;
-  category: FileCategory;
-  file: File;
+  name: string;
+  sizeBytes: number;
+  mimeType: string;
 }
 ```
 
@@ -162,37 +167,17 @@ export interface UploadFileInput {
 
 ## 4. Storage Path Convention (Firebase Storage Target)
 
-When integrated with the backend, file assets conform to this path structure:
+Uploaded files are stored under the project path:
+```text
+clients/{clientId}/projects/{projectId}/{fileId}_{sanitizedFileName}
 ```
-clients/{clientId}/{monthProjectId}/{category}/{fileId}_{originalFileName}
-```
-* Example: `clients/client_abc123/2026-10/bank_statements/f91a8c_Chase_Checking_Oct2026.pdf`
+*(Backward-compatible with existing `clients/{clientId}/{monthProjectId}/...` paths in `FirebaseAccountingService`.)*
 
 ---
 
 ## 5. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
 
-The frontend application code will only interact with this abstract interface:
-```typescript
-export interface IAccountingService {
-  // Clients
-  getClients(): Promise<Client[]>;
-  getClientById(id: string): Promise<Client | null>;
-  createClient(input: CreateClientInput): Promise<Client>;
-  updateClient(id: string, input: UpdateClientInput): Promise<Client>;
-  deleteClient(id: string): Promise<boolean>;
-
-  // Month Projects
-  getMonthProjects(clientId: string): Promise<MonthProject[]>;
-  getMonthProjectById(clientId: string, monthProjectId: string): Promise<MonthProject | null>;
-  createMonthProject(input: CreateMonthProjectInput): Promise<MonthProject>;
-  updateMonthProjectStatus(clientId: string, monthProjectId: string, status: MonthProjectStatus): Promise<MonthProject>;
-  deleteMonthProject(clientId: string, monthProjectId: string): Promise<boolean>;
-
-  // Files
-  getFiles(clientId: string, monthProjectId: string, category?: FileCategory): Promise<FileItem[]>;
-  uploadFile(input: UploadFileInput, onProgress?: (percentage: number) => void): Promise<FileItem>;
-  deleteFile(clientId: string, monthProjectId: string, fileId: string): Promise<boolean>;
-}
-```
-During this phase, an in-memory/mock implementation `MockAccountingService` satisfies this contract, allowing end-to-end user testing of all flows. When the backend is ready, a `FirebaseAccountingService` will be dropped in seamlessly.
+The existing `IAccountingService` contract continues to power both `MockAccountingService` and `FirebaseAccountingService`:
+* **Clients**: `getClients()`, `getClientById(id)`, `createClient(input)`, `deleteClient(id)`
+* **Projects**: `getMonthProjects(clientId?)` (returns all projects for the **Projects** tab when `clientId` is omitted, or a single client's projects when `clientId` is passed), `getMonthProjectById(id)`, `createMonthProject(input)`, `deleteMonthProject(id)`
+* **Files**: `getFiles(clientId, projectId)` (returns the flat list of files in the project), `uploadFile(input, onProgress?)`, `deleteFile(fileId, clientId?, projectId?)`

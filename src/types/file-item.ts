@@ -6,6 +6,29 @@ export type FileCategory =
   | "tax"
   | "general";
 
+export type SupportedFileKind =
+  | "image"
+  | "pdf"
+  | "excel_macro"
+  | "excel"
+  | "doc";
+
+export const ALLOWED_FILE_EXTENSIONS = [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".pdf",
+  ".xlsx",
+  ".xlsm",
+  ".xls",
+  ".xlsb",
+  ".csv",
+  ".docx",
+  ".doc",
+] as const;
+
 export interface CategoryMeta {
   id: FileCategory;
   label: string;
@@ -34,28 +57,28 @@ export const CATEGORY_DEFINITIONS: Record<FileCategory, CategoryMeta> = {
     label: "Receipts & Expenses",
     description: "Corporate receipts, expense reports, and petty cash slips",
     iconName: "Receipt",
-    allowedExtensions: [".pdf", ".jpg", ".png", ".jpeg"],
+    allowedExtensions: [".pdf", ".jpg", ".png", ".jpeg", ".webp"],
   },
   payroll: {
     id: "payroll",
     label: "Payroll Records",
     description: "Wage summaries, 401(k) filings, and payroll journals",
     iconName: "Users",
-    allowedExtensions: [".pdf", ".csv", ".xlsx"],
+    allowedExtensions: [".pdf", ".csv", ".xlsx", ".xlsm"],
   },
   tax: {
     id: "tax",
     label: "Tax & Compliance",
     description: "Quarterly filings, state sales tax, and 1099/W-2 documents",
     iconName: "FileSpreadsheet",
-    allowedExtensions: [".pdf"],
+    allowedExtensions: [".pdf", ".xlsx", ".xlsm", ".docx"],
   },
   general: {
     id: "general",
     label: "General / Working Papers",
     description: "Trial balances, amortization schedules, and workpapers",
     iconName: "FolderArchive",
-    allowedExtensions: [".pdf", ".xlsx", ".csv", ".docx"],
+    allowedExtensions: [".pdf", ".xlsx", ".xlsm", ".xls", ".xlsb", ".csv", ".docx", ".doc", ".png", ".jpg"],
   },
 };
 
@@ -79,7 +102,7 @@ export interface UploadFileInput {
   clientId: string;
   monthProjectId: string;
   name: string;
-  category: FileCategory;
+  category?: FileCategory;
   sizeBytes: number;
   mimeType: string;
   storagePath?: string;

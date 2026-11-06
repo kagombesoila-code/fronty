@@ -14,6 +14,15 @@ export interface Client {
   updatedAt: string;
 }
 
-export type CreateClientInput = Omit<Client, "id" | "createdAt" | "updatedAt">;
+export interface CreateClientInput {
+  name: string;
+  contactPerson?: string;
+  email?: string;
+  phone?: string;
+  taxId?: string;
+  fiscalYearEnd?: string;
+  status?: ClientStatus;
+  notes?: string;
+}
 
 export type UpdateClientInput = Partial<CreateClientInput>;

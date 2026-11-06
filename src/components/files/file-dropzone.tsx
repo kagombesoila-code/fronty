@@ -1,22 +1,15 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import {
-  UploadCloud,
-  Loader2,
-  CheckCircle2,
-  AlertCircle,
-  Lock,
-} from "lucide-react";
+import { UploadCloud, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
-import { FileCategory, FileItem } from "@/types";
+import { FileItem, FileCategory } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { validateFileForUpload, inferMimeType } from "@/lib/file-utils";
 import { formatFileSize } from "@/lib/format";
-import { getCategoryUiConfig } from "@/lib/constants/categories";
 
 interface FileDropzoneProps {
-  category: FileCategory;
+  category?: FileCategory;
   clientId: string;
   monthProjectId: string;
   disabled?: boolean;
@@ -34,48 +27,28 @@ interface UploadQueueItem {
 }
 
 export function FileDropzone({
-  category,
   clientId,
   monthProjectId,
-  disabled = false,
-  notes,
   onUploadComplete,
-  compact = false,
 }: FileDropzoneProps) {
   const { uploadFile } = useAccounting();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
-  const [isProcessing, setIsProcessing] = useState(false);
-
-  const categoryConfig = getCategoryUiConfig(category);
-
-  const handleDragEnter = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (disabled) return;
-    setIsDragOver(true);
-  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
-    if (disabled) return;
     setIsDragOver(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragOver(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragOver(false);
-    if (disabled) return;
-
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       processSelectedFiles(Array.from(e.dataTransfer.files));
     }
@@ -85,20 +58,19 @@ export function FileDropzone({
     if (e.target.files && e.target.files.length > 0) {
       processSelectedFiles(Array.from(e.target.files));
     }
-    // reset input value so re-selecting the same file works
     if (inputRef.current) {
       inputRef.current.value = "";
     }
   };
 
   const processSelectedFiles = async (files: File[]) => {
-    if (files.length === 0 || disabled) return;
+    if (files.length === 0) return;
 
     const newQueueItems: UploadQueueItem[] = [];
     const validFiles: File[] = [];
 
     for (const file of files) {
-      const validation = validateFileForUpload(file, category);
+      const validation = validateFileForUpload(file);
       const queueId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
       if (!validation.valid) {
@@ -123,220 +95,137 @@ export function FileDropzone({
       }
     }
 
-    if (newQueueItems.length > 0) {
-      setQueue((prev) => [...prev, ...newQueueItems]);
-    }
+    setQueue((prev) => [...prev, ...newQueueItems]);
 
     if (validFiles.length === 0) return;
 
-    setIsProcessing(true);
-    const uploadedItems: FileItem[] = [];
+    const successfullyUploaded: FileItem[] = [];
 
     for (const file of validFiles) {
-      const matchItem = newQueueItems.find((q) => q.file === file);
-      const queueId = matchItem?.id || "";
+      const queueItem = newQueueItems.find((item) => item.file === file);
+      const queueId = queueItem?.id;
 
       try {
-        const uploaded = await uploadFile(
+        const uploadedItem = await uploadFile(
           {
             file,
             clientId,
             monthProjectId,
             name: file.name,
-            category,
+            category: "general",
             sizeBytes: file.size,
             mimeType: inferMimeType(file.name, file.type),
-            notes,
+            uploadedBy: "Lead CPA",
           },
-          (percentage) => {
-            setQueue((curr) =>
-              curr.map((item) =>
-                item.id === queueId ? { ...item, progress: percentage } : item
-              )
-            );
+          (progress) => {
+            if (queueId) {
+              setQueue((prev) =>
+                prev.map((q) => (q.id === queueId ? { ...q, progress } : q))
+              );
+            }
           }
         );
 
-        setQueue((curr) =>
-          curr.map((item) =>
-            item.id === queueId
-              ? { ...item, progress: 100, status: "complete" }
-              : item
-          )
-        );
-
-        uploadedItems.push(uploaded);
-      } catch (err) {
+        if (queueId) {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === queueId ? { ...q, progress: 100, status: "complete" } : q
+            )
+          );
+        }
+        successfullyUploaded.push(uploadedItem);
+      } catch (uploadError) {
         const errorMsg =
-          err instanceof Error ? err.message : "Failed to upload file.";
-        setQueue((curr) =>
-          curr.map((item) =>
-            item.id === queueId
-              ? { ...item, status: "error", error: errorMsg }
-              : item
-          )
-        );
-        toast.error(`Failed to upload ${file.name}`, { description: errorMsg });
+          uploadError instanceof Error ? uploadError.message : "Upload failed.";
+        if (queueId) {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === queueId
+                ? { ...q, status: "error", error: errorMsg }
+                : q
+            )
+          );
+        }
+        toast.error(`Failed to upload ${file.name}`);
       }
     }
 
-    setIsProcessing(false);
-
-    if (uploadedItems.length > 0) {
+    if (successfullyUploaded.length > 0) {
       toast.success(
-        `Uploaded ${uploadedItems.length} ${
-          uploadedItems.length === 1 ? "file" : "files"
-        } to ${categoryConfig.label}`,
-        {
-          description: `Saved to cloud storage & verified in ${categoryConfig.label}.`,
-        }
+        `${successfullyUploaded.length} ${
+          successfullyUploaded.length === 1 ? "document" : "documents"
+        } added`
       );
-      onUploadComplete?.(uploadedItems);
-
-      // Auto-clear completed items after 1.5s
-      setTimeout(() => {
-        setQueue((curr) => curr.filter((item) => item.status !== "complete"));
-      }, 1500);
+      onUploadComplete?.(successfullyUploaded);
     }
   };
 
-  if (disabled) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-slate-100/70 p-6 text-center text-xs text-muted">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-slate-500">
-          <Lock aria-hidden="true" className="h-4 w-4" />
-        </div>
-        <p className="mt-2 font-medium text-slate-700">
-          This accounting period is closed.
-        </p>
-        <p className="mt-0.5 text-[11px] text-muted">
-          Reopen the period from the workspace status dropdown to upload or delete working papers.
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-3">
-      {/* Hidden Native File Input */}
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={handleFileInputChange}
-      />
-
-      {/* Dropzone Container */}
+    <div className="space-y-4">
+      {/* Drop Target */}
       <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Upload files to ${categoryConfig.label}`}
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            inputRef.current?.click();
-          }
-        }}
-        onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`group relative flex flex-col items-center justify-center cursor-pointer rounded-lg border border-dashed transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
+        onClick={() => inputRef.current?.click()}
+        className={`flex cursor-pointer flex-col items-center justify-center rounded border border-dashed p-8 text-center transition-colors ${
           isDragOver
-            ? "border-accent bg-accent-soft/40 ring-2 ring-accent/30"
-            : "border-border-strong bg-surface hover:border-accent hover:bg-surface-subtle/70"
-        } ${compact ? "p-4" : "p-6 sm:p-8"}`}
+            ? "border-zinc-900 bg-zinc-50"
+            : "border-zinc-300 bg-white hover:border-zinc-400"
+        }`}
       >
-        <div
-          className={`flex items-center justify-center rounded-full transition-transform group-hover:scale-105 ${
-            compact ? "h-8 w-8 bg-accent-soft text-accent" : "h-11 w-11 bg-accent-soft text-accent"
-          }`}
-        >
-          <UploadCloud aria-hidden="true" className={compact ? "h-4 w-4" : "h-5 w-5"} />
-        </div>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept=".pdf,.xlsx,.xlsm,.xls,.xlsb,.csv,.docx,.doc,.png,.jpg,.jpeg,.webp,.gif"
+          onChange={handleFileInputChange}
+          className="hidden"
+        />
 
-        <div className="mt-2.5 text-center">
-          <p className="text-xs font-semibold text-foreground">
-            <span className="text-accent underline-offset-2 group-hover:underline">
-              Click to browse
-            </span>{" "}
-            or drag and drop working papers
-          </p>
-          <p className="mt-1 text-[11px] text-muted">
-            Targeting:{" "}
-            <span className="font-semibold text-slate-700">
-              {categoryConfig.label}
-            </span>{" "}
-            &bull; PDF, Excel, CSV, Word, PNG, JPG (up to 25 MB)
-          </p>
-        </div>
+        <UploadCloud className="h-8 w-8 text-zinc-400" />
+        <p className="mt-3 text-sm font-medium text-zinc-900">
+          Click to upload or drag and drop
+        </p>
+        <p className="mt-1 text-xs text-zinc-500">
+          Images (PNG, JPG), PDFs, Macro Excel (XLSM, XLSX), and Word Docs (DOCX) up to 25 MB
+        </p>
       </div>
 
-      {/* Active Upload Queue Progress Cards */}
-      {queue.length > 0 ? (
-        <div className="space-y-2 pt-1">
+      {/* Progress Queue */}
+      {queue.length > 0 && (
+        <div className="space-y-2 pt-2">
           {queue.map((item) => (
             <div
               key={item.id}
-              className="flex flex-col gap-1.5 rounded-md border border-border bg-surface px-3.5 py-2.5 text-xs shadow-2xs"
+              className="flex items-center justify-between rounded border border-zinc-200 bg-white px-3 py-2 text-xs"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {item.status === "uploading" ? (
-                    <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-accent shrink-0" />
-                  ) : item.status === "complete" ? (
-                    <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle aria-hidden="true" className="h-3.5 w-3.5 text-danger shrink-0" />
-                  )}
-                  <span className="font-medium text-foreground truncate max-w-[240px] sm:max-w-xs">
-                    {item.file.name}
-                  </span>
-                  <span className="text-[11px] text-muted tabular-nums shrink-0">
-                    ({formatFileSize(item.file.size)})
-                  </span>
-                </div>
-
-                <div className="text-[11px] font-medium tabular-nums shrink-0">
-                  {item.status === "uploading" ? (
-                    <span className="text-accent font-semibold">{item.progress}%</span>
-                  ) : item.status === "complete" ? (
-                    <span className="text-emerald-600">Complete</span>
-                  ) : (
-                    <span className="text-danger">Failed</span>
-                  )}
-                </div>
+              <div className="min-w-0 flex-1 pr-3">
+                <p className="truncate font-medium text-zinc-900">{item.file.name}</p>
+                <p className="text-zinc-500">{formatFileSize(item.file.size)}</p>
               </div>
 
-              {/* Progress Bar */}
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className={`h-full transition-all duration-200 ${
-                    item.status === "error"
-                      ? "bg-danger"
-                      : item.status === "complete"
-                      ? "bg-emerald-600"
-                      : "bg-accent"
-                  }`}
-                  style={{ width: `${Math.max(item.progress, 5)}%` }}
-                />
+              <div>
+                {item.status === "uploading" && (
+                  <div className="flex items-center gap-1.5 text-zinc-600">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{item.progress}%</span>
+                  </div>
+                )}
+                {item.status === "complete" && (
+                  <div className="flex items-center gap-1 text-emerald-600">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Uploaded</span>
+                  </div>
+                )}
+                {item.status === "error" && (
+                  <span className="text-rose-600">{item.error || "Failed"}</span>
+                )}
               </div>
-
-              {item.error ? (
-                <p className="text-[11px] text-danger">{item.error}</p>
-              ) : null}
             </div>
           ))}
         </div>
-      ) : null}
-
-      {isProcessing ? (
-        <p className="text-center text-[11px] text-muted animate-pulse">
-          Uploading and generating cloud storage references...
-        </p>
-      ) : null}
+      )}
     </div>
   );
 }

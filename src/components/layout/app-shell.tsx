@@ -1,7 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
-import { Sidebar } from "./sidebar";
+import React, { Suspense } from "react";
 import { Header } from "./header";
 
 interface AppShellProps {
@@ -9,46 +8,19 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Persistent Left Sidebar */}
-      <Suspense
-        fallback={
-          <div className="hidden w-64 shrink-0 border-r border-border bg-surface md:flex" />
-        }
-      >
-        <Sidebar
-          mobileOpen={mobileMenuOpen}
-          onMobileClose={() => setMobileMenuOpen(false)}
-        />
+    <div className="flex min-h-screen w-full flex-col bg-[#FAFAFA] text-zinc-900">
+      <Suspense fallback={<div className="h-14 border-b border-zinc-200 bg-white" />}>
+        <Header />
       </Suspense>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        {/* Sticky Top Header */}
-        <Suspense
-          fallback={
-            <div className="flex h-16 w-full items-center border-b border-border bg-surface px-5" />
-          }
-        >
-          <Header onMobileMenuToggle={() => setMobileMenuOpen(true)} />
-        </Suspense>
-
-        {/* Scrollable Page Viewport */}
-        <main className="flex-1 overflow-y-auto bg-background">
-          <Suspense
-            fallback={
-              <div className="mx-auto w-full max-w-6xl px-5 py-8 text-sm text-muted">
-                Loading workspace view...
-              </div>
-            }
-          >
+      <main className="flex-1">
+        <div className="mx-auto w-full max-w-4xl px-6 py-10">
+          <Suspense fallback={<div className="text-sm text-zinc-500">Loading workspace...</div>}>
             {children}
           </Suspense>
-        </main>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }

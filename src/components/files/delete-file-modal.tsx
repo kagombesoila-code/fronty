@@ -14,6 +14,7 @@ interface DeleteFileModalProps {
   open: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  onConfirm?: (file: FileItem) => Promise<void>;
 }
 
 export function DeleteFileModal({
@@ -21,6 +22,7 @@ export function DeleteFileModal({
   open,
   onClose,
   onSuccess,
+  onConfirm,
 }: DeleteFileModalProps) {
   const { deleteFile } = useAccounting();
   const [deleting, setDeleting] = useState(false);
@@ -41,11 +43,15 @@ export function DeleteFileModal({
     setError(null);
 
     try {
-      await deleteFile(file.id, file.clientId, file.monthProjectId);
-      toast.success("File deleted", {
-        description: `"${file.name}" was permanently removed and folder counts were updated.`,
-      });
-      onSuccess?.();
+      if (onConfirm) {
+        await onConfirm(file);
+      } else {
+        await deleteFile(file.id, file.clientId, file.monthProjectId);
+        toast.success("File deleted", {
+          description: `"${file.name}" was permanently removed and folder counts were updated.`,
+        });
+        onSuccess?.();
+      }
       handleClose();
     } catch (err) {
       const msg =

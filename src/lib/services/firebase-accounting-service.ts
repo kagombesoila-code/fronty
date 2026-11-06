@@ -131,8 +131,15 @@ export class FirebaseAccountingService implements IAccountingService {
     const now = new Date().toISOString();
 
     const newClient: Client = {
-      ...input,
       id: newId,
+      name: input.name,
+      contactPerson: input.contactPerson || "",
+      email: input.email || "",
+      phone: input.phone || "",
+      taxId: input.taxId || "",
+      fiscalYearEnd: input.fiscalYearEnd || "12-31",
+      status: input.status || "active",
+      notes: input.notes || "",
       createdAt: now,
       updatedAt: now,
     };
@@ -141,7 +148,7 @@ export class FirebaseAccountingService implements IAccountingService {
       const clientRef = doc(db, "clients", newId);
       await setDoc(clientRef, newClient);
       // keep fallback service in sync
-      await this.fallbackService.createClient({ ...input, id: newId } as unknown as CreateClientInput);
+      await this.fallbackService.createClient({ ...input, name: input.name } as CreateClientInput);
       return newClient;
     } catch {
       return this.fallbackService.createClient(input);
@@ -260,13 +267,12 @@ export class FirebaseAccountingService implements IAccountingService {
   async createMonthProject(
     input: CreateMonthProjectInput
   ): Promise<MonthProject> {
-    const periodKey = `${input.year}-${String(input.month).padStart(2, "0")}`;
-    const dateObj = new Date(input.year, input.month - 1, 1);
-    const periodLabel =
-      input.periodLabel ||
-      dateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const year = input.year || new Date().getFullYear();
+    const month = input.month || new Date().getMonth() + 1;
+    const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+    const periodLabel = input.periodLabel || input.projectTime || `${year}-${month}`;
 
-    const newId = `mp-${input.clientId.replace("client-", "")}-${periodKey}`;
+    const newId = `mp-${input.clientId.replace("client-", "")}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
 
     const emptyCounts: MonthProjectFileCounts = {
@@ -282,12 +288,15 @@ export class FirebaseAccountingService implements IAccountingService {
     const newProject: MonthProject = {
       id: newId,
       clientId: input.clientId,
-      year: input.year,
-      month: input.month,
+      clientName: input.clientName,
+      projectTime: input.projectTime || periodLabel,
+      projectType: input.projectType || "Tax Filing",
+      year,
+      month,
       periodLabel,
       periodKey,
       status: input.status || "open",
-      targetCloseDate: input.targetCloseDate,
+      targetCloseDate: input.targetCloseDate || now.split("T")[0],
       fileCounts: emptyCounts,
       notes: input.notes,
       createdAt: now,
@@ -302,20 +311,10 @@ export class FirebaseAccountingService implements IAccountingService {
         "monthProjects",
         newId
       );
-      // Check duplicate
-      const existingSnap = await getDoc(projectRef);
-      if (existingSnap.exists()) {
-        throw new Error(
-          `Month project for ${periodLabel} already exists for this client.`
-        );
-      }
       await setDoc(projectRef, newProject);
       await this.fallbackService.createMonthProject(input).catch(() => {});
       return newProject;
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("already exists")) {
-        throw err;
-      }
+    } catch {
       return this.fallbackService.createMonthProject(input);
     }
   }
@@ -476,7 +475,7 @@ export class FirebaseAccountingService implements IAccountingService {
         clientId: input.clientId,
         monthProjectId: input.monthProjectId,
         name: input.name,
-        category: input.category,
+        category: input.category || "general",
         sizeBytes: input.sizeBytes,
         mimeType: input.mimeType,
         storagePath,

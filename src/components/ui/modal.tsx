@@ -35,7 +35,8 @@ function getFocusableElements(root: HTMLElement): HTMLElement[] {
 const subscribeToClient = () => () => {};
 
 interface ModalProps {
-  open: boolean;
+  open?: boolean;
+  isOpen?: boolean;
   onClose: () => void;
   title: string;
   description?: string;
@@ -50,6 +51,7 @@ interface ModalProps {
  */
 export function Modal({
   open,
+  isOpen,
   onClose,
   title,
   description,
@@ -57,6 +59,7 @@ export function Modal({
   footer,
   size = "md",
 }: ModalProps) {
+  const isVisible = open ?? isOpen ?? false;
   const mounted = useSyncExternalStore(
     subscribeToClient,
     () => true,
@@ -76,7 +79,7 @@ export function Modal({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!isVisible) return;
 
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
@@ -132,9 +135,9 @@ export function Modal({
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [isVisible, onClose]);
 
-  if (!mounted || !open) return null;
+  if (!mounted || !isVisible) return null;
 
   return createPortal(
     <div

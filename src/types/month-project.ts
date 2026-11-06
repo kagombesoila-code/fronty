@@ -1,5 +1,13 @@
 export type MonthProjectStatus = "open" | "in_review" | "reconciled" | "closed";
 
+export type ProjectType =
+  | "Tax Filing"
+  | "Monthly Bookkeeping"
+  | "Payroll"
+  | "Audit"
+  | "Advisory"
+  | (string & {});
+
 export interface MonthProjectFileCounts {
   bank_statements: number;
   invoices: number;
@@ -13,6 +21,9 @@ export interface MonthProjectFileCounts {
 export interface MonthProject {
   id: string;
   clientId: string;
+  clientName?: string;
+  projectTime: string;
+  projectType: ProjectType;
   year: number;
   month: number;
   periodLabel: string;
@@ -28,15 +39,21 @@ export interface MonthProject {
 
 export interface CreateMonthProjectInput {
   clientId: string;
-  year: number;
-  month: number;
+  clientName?: string;
+  projectTime: string;
+  projectType: ProjectType;
+  year?: number;
+  month?: number;
   periodLabel?: string;
   status?: MonthProjectStatus;
-  targetCloseDate: string;
+  targetCloseDate?: string;
   notes?: string;
 }
 
 export interface UpdateMonthProjectInput {
+  clientName?: string;
+  projectTime?: string;
+  projectType?: ProjectType;
   status?: MonthProjectStatus;
   targetCloseDate?: string;
   notes?: string;
