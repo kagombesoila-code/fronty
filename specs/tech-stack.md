@@ -47,9 +47,22 @@ This repository hosts the **frontend web application** for the accounting worksp
 
 ---
 
-## 3. Data Schema & Domain Models
+## 3. Data Schema, Firestore Hierarchy & Domain Models
 
-The data schema retains compatibility with the existing Firestore hierarchy (`clients/{clientId}/monthProjects/{projectId}/files/{fileId}`) while simplifying the frontend domain around **Clients**, **Projects** (with `projectTime`, `projectType`, and `clientName`), and **Files** directly inside each project.
+Data is persisted using Cloud Firestore's alternating **Collection → Document** model for metadata and **Firebase Cloud Storage** for the underlying document binaries.
+
+### Firestore Collection & Document Hierarchy
+```text
+users (Collection)
+ └── {userId} (Document)
+      └── clients (Subcollection)
+           └── {clientId} (Document)
+                └── projects (Subcollection)
+                     └── {projectId} (Document)
+                          └── documents (Subcollection)
+                               └── {docId} (Document: { name, url, storagePath, ... })
+```
+*(Also supports direct client-level document lookup via `users/{userId}/clients/{clientId}/documents/{docId}` or collection group queries across `documents`.)*
 
 ### 1. Client (`src/types/client.ts`)
 Simplified to prioritize the client name and essential list rendering without requiring lengthy descriptions or aggregate metrics:
@@ -141,20 +154,23 @@ export const ALLOWED_FILE_EXTENSIONS = [
 ] as const;
 
 export interface FileItem {
-  id: string;                      // Unique file ID
-  clientId: string;                // Parent client ID
-  monthProjectId: string;          // Parent project ID
-  name: string;                    // Display filename (e.g., "Q3_Tax_Model.xlsm")
+  id: string;                      // Unique document ID ({docId})
+  userId?: string;                 // Owner user ID ({userId})
+  clientId: string;                // Parent client ID ({clientId})
+  monthProjectId: string;          // Parent project ID ({projectId})
+  name: string;                    // Primary field: Display file name (e.g., "Q3_Tax_Model.xlsm")
+  url?: string;                    // Primary field: Firebase Storage URL used to display/preview the file
+  downloadUrl: string;             // Alias/fallback for url used by preview & download components
+  storagePath: string;             // Firebase Storage path (users/{userId}/projects/{projectId}/docs/{docId}_{fileName})
   sizeBytes: number;               // File size in bytes
   mimeType: string;                // MIME type
-  storagePath: string;             // Storage path
-  downloadUrl: string;             // Object URL or Firebase Storage URL for preview/download
   uploadedBy: string;              // Uploader identifier
   uploadedAt: string;              // ISO timestamp
 }
 
 export interface UploadFileInput {
   file?: File;
+  userId?: string;
   clientId: string;
   monthProjectId: string;
   name: string;
@@ -165,13 +181,19 @@ export interface UploadFileInput {
 
 ---
 
-## 4. Storage Path Convention (Firebase Storage Target)
+## 4. Firebase Storage Path Convention
 
-Uploaded files are stored under the project path:
+Actual document binaries are stored in **Firebase Cloud Storage** using a user- and project-scoped folder structure, while their `name` and display `url` are stored in the corresponding Firestore document:
+
 ```text
-clients/{clientId}/projects/{projectId}/{fileId}_{sanitizedFileName}
+users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}
 ```
-*(Backward-compatible with existing `clients/{clientId}/{monthProjectId}/...` paths in `FirebaseAccountingService`.)*
+
+### Upload & Display Lifecycle
+1. **Upload Binary to Firebase Storage**: Upload the `File` to `users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}`.
+2. **Resolve Display URL**: Retrieve the public/signed display URL via `getDownloadURL(storageRef)`.
+3. **Save Firestore Document**: Write `{ id, name, url, downloadUrl, storagePath, ... }` to Firestore under `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`.
+4. **Display & Delete**: Render the file preview directly from `url` (`downloadUrl`), and use `storagePath` to delete the binary from Firebase Storage when the Firestore document is deleted.
 
 ---
 

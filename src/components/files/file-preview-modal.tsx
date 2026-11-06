@@ -29,11 +29,12 @@ export function FilePreviewModal({
 
   const kindMeta = getFileKindMetadata(file.name, file.mimeType);
 
+  const previewUrl = file.url || file.downloadUrl;
   const hasLiveUrl =
-    file.downloadUrl &&
-    (file.downloadUrl.startsWith("http://") ||
-      file.downloadUrl.startsWith("https://") ||
-      file.downloadUrl.startsWith("blob:"));
+    previewUrl &&
+    (previewUrl.startsWith("http://") ||
+      previewUrl.startsWith("https://") ||
+      previewUrl.startsWith("blob:"));
 
   const handleDownload = async () => {
     try {
@@ -101,7 +102,7 @@ export function FilePreviewModal({
             <div className="flex items-center justify-center bg-zinc-100 p-4">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={file.downloadUrl}
+                src={previewUrl}
                 alt={file.name}
                 className="max-h-[380px] w-auto max-w-full rounded object-contain"
               />
@@ -126,7 +127,7 @@ export function FilePreviewModal({
             </div>
           ) : kindMeta.kind === "pdf" && hasLiveUrl ? (
             <iframe
-              src={file.downloadUrl}
+              src={previewUrl}
               title={file.name}
               className="h-[380px] w-full bg-white"
             />

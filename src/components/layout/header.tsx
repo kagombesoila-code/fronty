@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAccounting } from "@/lib/context/accounting-context";
+import { LogOut } from "lucide-react";
 
 export function Header() {
   const pathname = usePathname();
+  const { currentUser, signOut } = useAccounting();
 
   const isProjectsActive = pathname === "/" || pathname.includes("/months/");
   const isClientsActive = pathname.startsWith("/clients") && !pathname.includes("/months/");
@@ -44,9 +47,29 @@ export function Header() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-zinc-500">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span>Local Demo</span>
+        <div className="flex items-center gap-3 text-xs text-zinc-500">
+          {currentUser ? (
+            <div className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              <span className="max-w-[140px] truncate font-medium text-zinc-700 sm:max-w-[200px]">
+                {currentUser.email || `User ${currentUser.uid.slice(0, 6)}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => signOut()}
+                className="inline-flex items-center gap-1 rounded border border-zinc-200 px-2 py-1 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900"
+                title="Sign out"
+              >
+                <LogOut className="h-3 w-3" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              <span>Local Demo</span>
+            </div>
+          )}
         </div>
       </div>
     </header>

@@ -34,12 +34,21 @@ function isBrowser(): boolean {
 }
 
 export class MockAccountingService implements IAccountingService {
+  private activeUserId: string = "mock-user-1";
   private memoryClients: Client[] = [...INITIAL_CLIENTS];
   private memoryMonthProjects: MonthProject[] = [...INITIAL_MONTH_PROJECTS];
   private memoryFiles: FileItem[] = [...INITIAL_FILES];
 
   constructor() {
     this.ensureInitialized();
+  }
+
+  setUserId(userId: string | null): void {
+    this.activeUserId = userId || "mock-user-1";
+  }
+
+  getUserId(): string | null {
+    return this.activeUserId;
   }
 
   private ensureInitialized(): void {
@@ -368,18 +377,32 @@ export class MockAccountingService implements IAccountingService {
     const newId = `file-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const now = new Date().toISOString();
 
+    let downloadUrl = "#";
+    if (typeof window !== "undefined" && input.file) {
+      try {
+        downloadUrl = URL.createObjectURL(input.file);
+      } catch {
+        downloadUrl = "#";
+      }
+    }
+
+    const userId = input.userId || this.activeUserId;
+    const sanitizedName = input.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+
     const newFile: FileItem = {
       id: newId,
+      userId,
       clientId: input.clientId,
       monthProjectId: input.monthProjectId,
       name: input.name,
+      url: downloadUrl,
       category: input.category || "general",
       sizeBytes: input.sizeBytes,
       mimeType: input.mimeType,
       storagePath:
         input.storagePath ||
-        `clients/${input.clientId}/monthProjects/${input.monthProjectId}/files/${newId}`,
-      downloadUrl: "#",
+        `users/${userId}/projects/${input.monthProjectId}/docs/${newId}_${sanitizedName}`,
+      downloadUrl,
       uploadedBy: input.uploadedBy || "Lead CPA",
       uploadedAt: now,
       notes: input.notes,

@@ -59,14 +59,18 @@ Clients Tab (List of Clients | Main CTA: "+ New Client" | Delete any client)
      * **Project Type** (`projectType` — e.g., `"Tax Filing"`, `"Bookkeeping"`, `"Payroll"`, `"Audit"`)
    * Acts as a direct container for files.
 
-3. **File**:
-   * Stored directly inside a Project and shown in a flat, scannable list.
+3. **Document (`FileItem`)**:
+   * Stored as a Firestore document inside the user's client/project hierarchy (`users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}` or `users/{userId}/clients/{clientId}/documents/{docId}`) and shown in a flat, scannable list.
+   * **Core Document Fields**:
+     * **File Name** (`name`): The display name of the uploaded document.
+     * **Display URL** (`url` / `downloadUrl`): The Firebase Storage download URL used directly to display/preview the document in the UI.
+     * **Storage Path** (`storagePath`): Reference to the binary object in Firebase Storage (`users/{userId}/projects/{projectId}/docs/{docId}_{fileName}`) for clean lifecycle management and deletion.
    * **Expected & Supported File Types**:
      * **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
      * **PDFs**: `.pdf`
      * **Excel & Macro-Enabled Excel**: `.xlsx`, `.xlsm`, `.xls`, `.csv`
      * **Word Documents (Docs)**: `.docx`, `.doc`
-   * Clicking any file opens a dedicated **File Preview** right in the workspace.
+   * Clicking any document opens a dedicated **File Preview** right in the workspace using its stored Firebase Storage `url`.
 
 ---
 

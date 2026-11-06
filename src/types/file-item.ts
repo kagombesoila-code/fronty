@@ -78,15 +78,31 @@ export const CATEGORY_DEFINITIONS: Record<FileCategory, CategoryMeta> = {
     label: "General / Working Papers",
     description: "Trial balances, amortization schedules, and workpapers",
     iconName: "FolderArchive",
-    allowedExtensions: [".pdf", ".xlsx", ".xlsm", ".xls", ".xlsb", ".csv", ".docx", ".doc", ".png", ".jpg"],
+    allowedExtensions: [
+      ".pdf",
+      ".xlsx",
+      ".xlsm",
+      ".xls",
+      ".xlsb",
+      ".csv",
+      ".docx",
+      ".doc",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".gif",
+    ],
   },
 };
 
 export interface FileItem {
   id: string;
+  userId?: string;
   clientId: string;
   monthProjectId: string;
   name: string;
+  url?: string;
   category: FileCategory;
   sizeBytes: number;
   mimeType: string;
@@ -99,6 +115,7 @@ export interface FileItem {
 
 export interface UploadFileInput {
   file?: File;
+  userId?: string;
   clientId: string;
   monthProjectId: string;
   name: string;

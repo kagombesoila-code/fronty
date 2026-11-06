@@ -70,3 +70,40 @@ This roadmap tracks the evolution of the accounting workspace. Phases 1–5 esta
 * Opening a client shows a clean list of its projects with no lengthy descriptions or aggregate metrics.
 * Opening a project shows a clean list of its files and allows adding Images, PDFs, Macro Excel (`.xlsm`/`.xlsx`), and Docs (`.docx`/`.doc`).
 * Opening a file displays a preview of that file right there.
+
+---
+
+## Phase 7: User-Scoped Firestore Collections & Firebase Storage Architecture (Completed)
+
+**Goal**: Transition data persistence and file storage to a user-scoped **Collection → Document** Firestore hierarchy (`users/clients/documents` & `users/clients/projects/documents`) paired with **Firebase Cloud Storage** at `users/{userId}/projects/{projectId}/docs/{docId}_{fileName}`, where each document record primarily tracks the file's `name` and display `url`.
+
+### 7.1 Firestore Collection & Document Hierarchy (`users/clients/.../documents`)
+* [x] **User-Scoped Firestore Paths**
+  * Organize Firestore paths around the authenticated (or active default) `userId`:
+    * Clients: `users/{userId}/clients/{clientId}`
+    * Projects: `users/{userId}/clients/{clientId}/projects/{projectId}`
+    * Documents: `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}` (with support for client-scoped `users/{userId}/clients/{clientId}/documents/{docId}`)
+* [x] **Streamlined Document Metadata (`name` & `url` First)**
+  * Ensure every document in the `documents` subcollection stores:
+    * `name`: The file name to display in the list and preview header.
+    * `url` (and `downloadUrl`): The Firebase Storage URL used to render/preview the file.
+    * `storagePath`: The exact Firebase Storage path for deleting or replacing the file.
+    * Supporting metadata (`id`, `clientId`, `monthProjectId`, `mimeType`, `sizeBytes`, `uploadedAt`).
+
+### 7.2 Firebase Cloud Storage Structure (`users/project/docs/thatSpecificDoc`)
+* [x] **Storage Path Refactor (`FirebaseAccountingService`)**
+  * Store uploaded files in Firebase Storage at:
+    `users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}`
+* [x] **Upload → `getDownloadURL` → Firestore Document Write**
+  * Upload the selected file to Firebase Storage using `uploadBytesResumable`.
+  * Resolve the file's display URL via `getDownloadURL`.
+  * Save the Firestore document containing `{ id, name, url, downloadUrl, storagePath, ... }` inside the `documents` subcollection.
+* [x] **Preview & Cascading Delete Synchronization**
+  * Render document previews directly from the stored `url` / `downloadUrl`.
+  * When deleting a document, project, or client, delete both the Firestore document(s) and the corresponding file object(s) at `users/{userId}/projects/{projectId}/docs/...` in Firebase Storage.
+
+### 7.3 Security Rules & Verification
+* [x] **Firestore & Storage Security Rules**
+  * Scope Firestore and Firebase Storage rules under `/users/{userId}/**` so users only read and write their own clients, projects, and documents.
+* [x] **End-to-End Upload, Display & Delete Verification**
+  * Verify uploading a file stores the binary at `users/{userId}/projects/{projectId}/docs/{docId}_{fileName}`, writes `name` and `url` to Firestore, and displays the file preview from that URL.

@@ -10,16 +10,17 @@ import { FileItem } from "@/types";
 export async function triggerFileDownload(file: FileItem): Promise<void> {
   if (typeof window === "undefined") return;
 
+  const downloadUrl = file.url || file.downloadUrl;
   const isRemoteUrl =
-    file.downloadUrl &&
-    (file.downloadUrl.startsWith("http://") ||
-      file.downloadUrl.startsWith("https://") ||
-      file.downloadUrl.startsWith("blob:"));
+    downloadUrl &&
+    (downloadUrl.startsWith("http://") ||
+      downloadUrl.startsWith("https://") ||
+      downloadUrl.startsWith("blob:"));
 
   if (isRemoteUrl) {
     try {
       // Attempt blob fetch to guarantee custom filename on download
-      const response = await fetch(file.downloadUrl);
+      const response = await fetch(downloadUrl);
       if (response.ok) {
         const blob = await response.blob();
         const blobUrl = URL.createObjectURL(blob);
@@ -35,7 +36,7 @@ export async function triggerFileDownload(file: FileItem): Promise<void> {
     } catch {
       // Fallback to opening direct link
       const anchor = document.createElement("a");
-      anchor.href = file.downloadUrl;
+      anchor.href = downloadUrl;
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
       anchor.download = file.name;

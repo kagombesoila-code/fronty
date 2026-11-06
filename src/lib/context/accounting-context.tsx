@@ -9,6 +9,15 @@ import React, {
   useMemo,
 } from "react";
 import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInAnonymously,
+  signOut as firebaseSignOut,
+  User,
+} from "firebase/auth";
+import { auth } from "@/lib/firebase";
+import {
   Client,
   CreateClientInput,
   UpdateClientInput,
@@ -23,6 +32,7 @@ import {
 import { IAccountingService } from "@/lib/services/accounting-service";
 import { defaultAccountingService } from "@/lib/services/mock-accounting-service";
 import { firebaseAccountingService } from "@/lib/services/firebase-accounting-service";
+import { AuthScreen } from "@/components/auth/auth-screen";
 
 const activeDefaultService: IAccountingService =
   typeof process !== "undefined" &&
@@ -32,6 +42,12 @@ const activeDefaultService: IAccountingService =
 
 interface AccountingContextValue {
   service: IAccountingService;
+  currentUser: User | null;
+  isAuthLoading: boolean;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<void>;
+  signInDemo: () => Promise<void>;
+  signOut: () => Promise<void>;
   clients: Client[];
   monthProjects: MonthProject[];
   activeClientId: string | null;
@@ -78,6 +94,12 @@ export function AccountingProvider({
   children: React.ReactNode;
   service?: IAccountingService;
 }) {
+  const isFirebaseMode =
+    typeof process === "undefined" ||
+    process.env.NEXT_PUBLIC_DATA_SOURCE !== "mock";
+
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isFirebaseMode);
   const [clients, setClients] = useState<Client[]>([]);
   const [monthProjects, setMonthProjects] = useState<MonthProject[]>([]);
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
@@ -98,8 +120,58 @@ export function AccountingProvider({
   }, [service]);
 
   useEffect(() => {
-    refreshData();
-  }, [refreshData]);
+    if (!isFirebaseMode) {
+      refreshData();
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setIsAuthLoading(false);
+      if (user) {
+        service.setUserId?.(user.uid);
+        refreshData();
+      } else {
+        service.setUserId?.(null);
+        setClients([]);
+        setMonthProjects([]);
+        setIsLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [isFirebaseMode, service, refreshData]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email, password);
+  }, []);
+
+  const signUp = useCallback(async (email: string, password: string) => {
+    await createUserWithEmailAndPassword(auth, email, password);
+  }, []);
+
+  const signInDemo = useCallback(async () => {
+    try {
+      await signInAnonymously(auth);
+    } catch {
+      // Fallback: try demo email if anonymous is disabled on project
+      try {
+        await signInWithEmailAndPassword(auth, "demo@ledgerflow.com", "DemoPassword123!");
+      } catch {
+        await createUserWithEmailAndPassword(auth, "demo@ledgerflow.com", "DemoPassword123!");
+      }
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (isFirebaseMode) {
+      await firebaseSignOut(auth);
+    }
+    setActiveClientId(null);
+    setActiveMonthProjectId(null);
+    setClients([]);
+    setMonthProjects([]);
+  }, [isFirebaseMode]);
 
   // Derive active entities
   const activeClient = useMemo(() => {
@@ -217,6 +289,12 @@ export function AccountingProvider({
   const value = useMemo<AccountingContextValue>(
     () => ({
       service,
+      currentUser,
+      isAuthLoading,
+      signIn,
+      signUp,
+      signInDemo,
+      signOut,
       clients,
       monthProjects,
       activeClientId,
@@ -240,6 +318,12 @@ export function AccountingProvider({
     }),
     [
       service,
+      currentUser,
+      isAuthLoading,
+      signIn,
+      signUp,
+      signInDemo,
+      signOut,
       clients,
       monthProjects,
       activeClientId,
@@ -263,7 +347,11 @@ export function AccountingProvider({
 
   return (
     <AccountingContext.Provider value={value}>
-      {children}
+      {isFirebaseMode && !isAuthLoading && !currentUser ? (
+        <AuthScreen />
+      ) : (
+        children
+      )}
     </AccountingContext.Provider>
   );
 }

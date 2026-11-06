@@ -12,29 +12,35 @@ import {
 } from "@/types";
 
 export interface IAccountingService {
+  setUserId?(userId: string | null): void;
+  getUserId?(): string | null;
+
   // Client methods
-  getClients(): Promise<Client[]>;
-  getClientById(id: string): Promise<Client | null>;
-  createClient(input: CreateClientInput): Promise<Client>;
-  updateClient(id: string, input: UpdateClientInput): Promise<Client>;
-  deleteClient(id: string): Promise<void>;
+  getClients(userId?: string): Promise<Client[]>;
+  getClientById(id: string, userId?: string): Promise<Client | null>;
+  createClient(input: CreateClientInput, userId?: string): Promise<Client>;
+  updateClient(id: string, input: UpdateClientInput, userId?: string): Promise<Client>;
+  deleteClient(id: string, userId?: string): Promise<void>;
 
   // Month project methods
-  getMonthProjects(clientId?: string): Promise<MonthProject[]>;
-  getMonthProjectById(id: string): Promise<MonthProject | null>;
-  createMonthProject(input: CreateMonthProjectInput): Promise<MonthProject>;
+  getMonthProjects(clientId?: string, userId?: string): Promise<MonthProject[]>;
+  getMonthProjectById(id: string, clientId?: string, userId?: string): Promise<MonthProject | null>;
+  createMonthProject(input: CreateMonthProjectInput, userId?: string): Promise<MonthProject>;
   updateMonthProjectStatus(
     id: string,
     status: MonthProjectStatus,
-    extra?: Partial<UpdateMonthProjectInput>
+    extra?: Partial<UpdateMonthProjectInput>,
+    clientId?: string,
+    userId?: string
   ): Promise<MonthProject>;
-  deleteMonthProject(id: string): Promise<void>;
+  deleteMonthProject(id: string, clientId?: string, userId?: string): Promise<void>;
 
   // File methods
   getFiles(
     clientId: string,
     monthProjectId: string,
-    category?: FileCategory
+    category?: FileCategory,
+    userId?: string
   ): Promise<FileItem[]>;
   uploadFile(
     input: UploadFileInput,
@@ -43,9 +49,10 @@ export interface IAccountingService {
   deleteFile(
     fileId: string,
     clientId?: string,
-    monthProjectId?: string
+    monthProjectId?: string,
+    userId?: string
   ): Promise<void>;
 
   // Store reset helper for testing / QA
-  resetToSeed(): Promise<void>;
+  resetToSeed(userId?: string): Promise<void>;
 }
