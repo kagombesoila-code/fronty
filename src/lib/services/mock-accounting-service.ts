@@ -19,9 +19,9 @@ import {
 } from "./seed-data";
 
 const STORAGE_KEYS = {
-  CLIENTS: "ledgerflow_clients_v1",
-  MONTH_PROJECTS: "ledgerflow_month_projects_v1",
-  FILES: "ledgerflow_files_v1",
+  CLIENTS: "ledgerflow_clients_v2",
+  MONTH_PROJECTS: "ledgerflow_month_projects_v2",
+  FILES: "ledgerflow_files_v2",
 } as const;
 
 function simulateLatency(minMs = 40, maxMs = 120): Promise<void> {
@@ -55,6 +55,11 @@ export class MockAccountingService implements IAccountingService {
     if (!isBrowser()) return;
 
     try {
+      // Clear legacy mock seed data from v1 if present
+      window.localStorage.removeItem("ledgerflow_clients_v1");
+      window.localStorage.removeItem("ledgerflow_month_projects_v1");
+      window.localStorage.removeItem("ledgerflow_files_v1");
+
       if (!window.localStorage.getItem(STORAGE_KEYS.CLIENTS)) {
         window.localStorage.setItem(
           STORAGE_KEYS.CLIENTS,

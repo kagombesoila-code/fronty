@@ -67,7 +67,7 @@ export function Header() {
           ) : (
             <div className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-              <span>Local Demo</span>
+              <span>Workspace</span>
             </div>
           )}
         </div>

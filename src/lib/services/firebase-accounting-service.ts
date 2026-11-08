@@ -139,7 +139,7 @@ export class FirebaseAccountingService implements IAccountingService {
             )
           ),
         ]);
-        if (snapshot.empty) {
+        if (snapshot.empty && INITIAL_CLIENTS.length > 0) {
           await this.seedInitialData(userId);
         }
         this.isFirebaseAvailable = true;
@@ -159,6 +159,7 @@ export class FirebaseAccountingService implements IAccountingService {
   }
 
   private async seedInitialData(userId: string): Promise<void> {
+    if (INITIAL_CLIENTS.length === 0) return;
     const batch = writeBatch(db);
 
     for (const client of INITIAL_CLIENTS) {
@@ -832,10 +833,12 @@ export class FirebaseAccountingService implements IAccountingService {
     const uid = this.resolveUserId(userId);
     this.hasCheckedSeed = false;
     await this.fallbackService.resetToSeed();
-    try {
-      await this.seedInitialData(uid);
-    } catch {
-      // Ignore if offline
+    if (INITIAL_CLIENTS.length > 0) {
+      try {
+        await this.seedInitialData(uid);
+      } catch {
+        // Ignore if offline
+      }
     }
   }
 }

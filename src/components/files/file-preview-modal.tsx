@@ -108,20 +108,20 @@ export function FilePreviewModal({
               />
             </div>
           ) : kindMeta.kind === "image" ? (
-            /* Rich simulated scanned receipt/document for seeded items */
+            /* Document placeholder for offline / stored image */
             <div className="bg-zinc-50 p-6">
               <div className="mx-auto max-w-sm rounded border border-zinc-200 bg-white p-6 shadow-xs font-mono text-xs text-zinc-700">
                 <div className="text-center font-bold text-zinc-900 border-b border-zinc-200 pb-2 mb-3">
-                  SCANNED DOCUMENT PREVIEW
+                  DOCUMENT PREVIEW
                 </div>
                 <div className="space-y-1 text-[11px]">
                   <p>FILE: {file.name}</p>
                   <p>SIZE: {formatFileSize(file.sizeBytes)}</p>
-                  <p>AUTH CODE: E-FILE-8879-VERIFIED</p>
-                  <p>STATUS: IRS Form 8879 Authorization Signed</p>
+                  <p>TYPE: {file.mimeType || "Image"}</p>
+                  <p>STATUS: Archived in Workspace</p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-zinc-200 text-center text-[10px] text-zinc-400">
-                  DIGITALLY STAMPED & ARCHIVED
+                  DIGITALLY STORED & ARCHIVED
                 </div>
               </div>
             </div>
@@ -143,11 +143,11 @@ export function FilePreviewModal({
                 </div>
                 <div className="space-y-2 text-xs text-zinc-600">
                   <p className="font-medium text-zinc-900">Summary:</p>
-                  <p>Formal financial and compliance filing documents for this engagement.</p>
+                  <p>Document archived in workspace storage.</p>
                   <div className="rounded bg-zinc-50 p-3 font-mono text-[11px] text-zinc-700 border border-zinc-100">
-                    <div>Document Type: Internal Revenue / Financial Statement</div>
-                    <div>Filing Status: Draft Prepared by Lead CPA</div>
-                    <div>Page Count: 4 Pages</div>
+                    <div>Document Name: {file.name}</div>
+                    <div>Category: {file.category}</div>
+                    <div>File Size: {formatFileSize(file.sizeBytes)}</div>
                   </div>
                 </div>
               </div>

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -8,12 +7,9 @@ import {
   Calendar,
   ChevronDown,
   FolderArchive,
-  Loader2,
-  RotateCcw,
   Users,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { cn } from "@/lib/utils";
 
@@ -50,27 +46,11 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
     activeClientId,
     setActiveClientId,
     setActiveMonthProjectId,
-    resetToSeed,
   } = useAccounting();
-  const [resetting, setResetting] = useState(false);
 
   const handleClientFocus = (value: string) => {
     setActiveClientId(value || null);
     setActiveMonthProjectId(null);
-  };
-
-  const handleReset = async () => {
-    setResetting(true);
-    try {
-      await resetToSeed();
-      toast.info("Demo data restored", {
-        description: "The local workspace is back to its seed portfolio.",
-      });
-    } catch {
-      toast.error("Demo data could not be restored");
-    } finally {
-      setResetting(false);
-    }
   };
 
   const content = (
@@ -202,35 +182,16 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
       <div className="border-t border-border px-4 py-4">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-subtle text-xs font-semibold text-slate-700">
-            SL
+            LF
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-xs font-semibold text-foreground">
-              Sarah Lin, CPA
+              Accounting Workspace
             </span>
             <span className="block truncate text-xs text-muted">
-              Senior controller
+              LedgerFlow
             </span>
           </span>
-        </div>
-
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <span className="truncate text-xs text-muted">
-            Vance &amp; Lin CPAs LLP
-          </span>
-          <button
-            type="button"
-            onClick={handleReset}
-            disabled={resetting}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-muted transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-          >
-            {resetting ? (
-              <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
-            ) : (
-              <RotateCcw aria-hidden="true" className="h-3 w-3" />
-            )}
-            Reset demo
-          </button>
         </div>
       </div>
     </div>

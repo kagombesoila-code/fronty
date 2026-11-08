@@ -256,7 +256,7 @@ export function ClientForm({
           label="Business name"
           value={values.name}
           onChange={setField("name")}
-          placeholder="Acme Logistics LLC"
+          placeholder="e.g. Apex Financial Corp"
           required
           error={errors.name}
           autoComplete="organization"
@@ -269,7 +269,7 @@ export function ClientForm({
             label="Primary contact"
             value={values.contactPerson}
             onChange={setField("contactPerson")}
-            placeholder="Marcus Vance"
+            placeholder="e.g. Jane Doe"
             autoComplete="name"
           />
           <TextField
@@ -279,7 +279,7 @@ export function ClientForm({
             inputMode="email"
             value={values.email}
             onChange={setField("email")}
-            placeholder="marcus@acmelogistics.com"
+            placeholder="contact@apexfinancial.com"
             required
             error={errors.email}
             autoComplete="email"
@@ -294,7 +294,7 @@ export function ClientForm({
             inputMode="tel"
             value={values.phone}
             onChange={setField("phone")}
-            placeholder="(415) 890-1200"
+            placeholder="(555) 000-0000"
             error={errors.phone}
             autoComplete="tel"
           />
@@ -303,7 +303,7 @@ export function ClientForm({
             label="Tax ID (EIN)"
             value={values.taxId}
             onChange={(value) => setField("taxId")(formatTaxIdInput(value))}
-            placeholder="94-3829104"
+            placeholder="12-3456789"
             error={errors.taxId}
             helper="Nine digits, formatted XX-XXXXXXX."
             inputMode="numeric"

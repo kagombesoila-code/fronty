@@ -7,17 +7,6 @@ export const metadata: Metadata = {
   description: "Manage working papers, view categorized documents, and adjust close status.",
 };
 
-export function generateStaticParams() {
-  return [
-    { clientId: "client-acme", monthId: "2026-10" },
-    { clientId: "client-acme", monthId: "2026-09" },
-    { clientId: "client-acme", monthId: "2026-08" },
-    { clientId: "client-brightwave", monthId: "2026-10" },
-    { clientId: "client-brightwave", monthId: "2026-09" },
-    { clientId: "client-summit", monthId: "2026-10" },
-  ];
-}
-
 async function MonthWorkspaceContent({
   params,
 }: {

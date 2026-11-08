@@ -42,7 +42,7 @@ export function AddMonthProjectModal({
   const [clientId, setClientId] = useState<string>(client?.id || clients[0]?.id || "");
   const [projectType, setProjectType] = useState<ProjectType>("Tax Filing");
   const [customType, setCustomType] = useState<string>("");
-  const [projectTime, setProjectTime] = useState<string>("November 2026");
+  const [projectTime, setProjectTime] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
   const selectedClient = client || clients.find((c) => c.id === clientId) || clients[0];
@@ -98,6 +98,10 @@ export function AddMonthProjectModal({
           {client ? (
             <div className="mt-1.5 rounded border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-800">
               {client.name}
+            </div>
+          ) : clients.length === 0 ? (
+            <div className="mt-1.5 rounded border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-500">
+              No clients found. Please create a client first.
             </div>
           ) : (
             <select

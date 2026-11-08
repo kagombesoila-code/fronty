@@ -7,14 +7,6 @@ export const metadata: Metadata = {
   description: "View client profile, tax metadata, and chronological monthly accounting cycles.",
 };
 
-export function generateStaticParams() {
-  return [
-    { clientId: "client-acme" },
-    { clientId: "client-brightwave" },
-    { clientId: "client-summit" },
-  ];
-}
-
 async function ClientDetailContent({
   params,
 }: {
