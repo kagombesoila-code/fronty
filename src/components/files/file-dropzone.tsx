@@ -31,7 +31,7 @@ export function FileDropzone({
   monthProjectId,
   onUploadComplete,
 }: FileDropzoneProps) {
-  const { uploadFile } = useAccounting();
+  const { uploadFile, refreshData } = useAccounting();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
@@ -68,6 +68,7 @@ export function FileDropzone({
 
     const newQueueItems: UploadQueueItem[] = [];
     const validFiles: File[] = [];
+    const queueIdByFile = new Map<File, string>();
 
     for (const file of files) {
       const validation = validateFileForUpload(file);
@@ -86,6 +87,7 @@ export function FileDropzone({
         });
       } else {
         validFiles.push(file);
+        queueIdByFile.set(file, queueId);
         newQueueItems.push({
           id: queueId,
           file,
@@ -99,56 +101,81 @@ export function FileDropzone({
 
     if (validFiles.length === 0) return;
 
-    const successfullyUploaded: FileItem[] = [];
+    // Upload several files at once instead of awaiting each one serially.
+    // Keeps within browser/network limits while cutting total batch time.
+    const MAX_CONCURRENT_UPLOADS = 3;
+    const uploadedByIndex: Array<FileItem | undefined> = new Array(
+      validFiles.length
+    );
 
-    for (const file of validFiles) {
-      const queueItem = newQueueItems.find((item) => item.file === file);
-      const queueId = queueItem?.id;
+    let nextIndex = 0;
 
-      try {
-        const uploadedItem = await uploadFile(
-          {
-            file,
-            clientId,
-            monthProjectId,
-            name: file.name,
-            category: "general",
-            sizeBytes: file.size,
-            mimeType: inferMimeType(file.name, file.type),
-            uploadedBy: "Lead CPA",
-          },
-          (progress) => {
-            if (queueId) {
-              setQueue((prev) =>
-                prev.map((q) => (q.id === queueId ? { ...q, progress } : q))
-              );
+    const uploadNext = async (): Promise<void> => {
+      while (nextIndex < validFiles.length) {
+        const index = nextIndex++;
+        const file = validFiles[index];
+        const queueId = queueIdByFile.get(file);
+
+        try {
+          const uploadedItem = await uploadFile(
+            {
+              file,
+              clientId,
+              monthProjectId,
+              name: file.name,
+              category: "general",
+              sizeBytes: file.size,
+              mimeType: inferMimeType(file.name, file.type),
+              uploadedBy: "Lead CPA",
+            },
+            (progress) => {
+              if (queueId) {
+                setQueue((prev) =>
+                  prev.map((q) => (q.id === queueId ? { ...q, progress } : q))
+                );
+              }
             }
-          }
-        );
+          );
 
-        if (queueId) {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === queueId ? { ...q, progress: 100, status: "complete" } : q
-            )
-          );
+          uploadedByIndex[index] = uploadedItem;
+
+          if (queueId) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.id === queueId
+                  ? { ...q, progress: 100, status: "complete" }
+                  : q
+              )
+            );
+          }
+        } catch (uploadError) {
+          const errorMsg =
+            uploadError instanceof Error
+              ? uploadError.message
+              : "Upload failed.";
+          if (queueId) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.id === queueId
+                  ? { ...q, status: "error", error: errorMsg }
+                  : q
+              )
+            );
+          }
+          toast.error(`Failed to upload ${file.name}`);
         }
-        successfullyUploaded.push(uploadedItem);
-      } catch (uploadError) {
-        const errorMsg =
-          uploadError instanceof Error ? uploadError.message : "Upload failed.";
-        if (queueId) {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === queueId
-                ? { ...q, status: "error", error: errorMsg }
-                : q
-            )
-          );
-        }
-        toast.error(`Failed to upload ${file.name}`);
       }
-    }
+    };
+
+    const workers = Array.from(
+      { length: Math.min(MAX_CONCURRENT_UPLOADS, validFiles.length) },
+      () => uploadNext()
+    );
+    await Promise.all(workers);
+
+    const successfullyUploaded = uploadedByIndex.filter(
+      (file): file is FileItem => Boolean(file)
+    );
 
     if (successfullyUploaded.length > 0) {
       toast.success(
@@ -157,6 +184,10 @@ export function FileDropzone({
         } added`
       );
       onUploadComplete?.(successfullyUploaded);
+
+      // One single app-wide refresh for the whole batch (counters, etc.)
+      // instead of blocking every individual file on a full reload.
+      void refreshData().catch(() => {});
     }
   };
 

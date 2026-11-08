@@ -632,7 +632,6 @@ export class FirebaseAccountingService implements IAccountingService {
   ): Promise<FileItem> {
     const uid = this.resolveUserId(input.userId);
     const docId = `doc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const now = new Date().toISOString();
 
     // Standardized Storage path: users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}
     const storagePath =
@@ -671,6 +670,10 @@ export class FirebaseAccountingService implements IAccountingService {
         onProgress?.(100);
       }
 
+      // Stamp the document with the moment the transfer actually finished,
+      // not the moment the upload was queued.
+      const now = new Date().toISOString();
+
       const newDoc: FileItem = {
         id: docId,
         userId: uid,
@@ -700,7 +703,6 @@ export class FirebaseAccountingService implements IAccountingService {
         "documents",
         docId
       );
-      await setDoc(docRef, newDoc);
 
       // Increment file counts on parent project
       const projectRef = doc(
@@ -712,14 +714,21 @@ export class FirebaseAccountingService implements IAccountingService {
         "projects",
         input.monthProjectId
       );
-      await updateDoc(projectRef, {
-        [`fileCounts.${input.category || "general"}`]: increment(1),
-        "fileCounts.total": increment(1),
-        updatedAt: now,
-      }).catch(() => {});
 
-      // Keep fallback in sync
-      await this.fallbackService.uploadFile({ ...input, userId: uid }).catch(() => {});
+      // Both writes are independent; run them concurrently to save a round trip.
+      await Promise.all([
+        setDoc(docRef, newDoc),
+        updateDoc(projectRef, {
+          [`fileCounts.${input.category || "general"}`]: increment(1),
+          "fileCounts.total": increment(1),
+          updatedAt: now,
+        }).catch(() => {}),
+      ]);
+
+      // Keep the local fallback in sync without making the user wait on it.
+      void this.fallbackService
+        .uploadFile({ ...input, userId: uid })
+        .catch(() => {});
 
       return newDoc;
     } catch (uploadError) {

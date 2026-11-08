@@ -263,11 +263,12 @@ export function AccountingProvider({
       input: UploadFileInput,
       onProgress?: (percentage: number) => void
     ) => {
-      const file = await service.uploadFile(input, onProgress);
-      await refreshData();
-      return file;
+      // Intentionally does not refresh global data: batch uploaders should call
+      // refreshData() once after the whole batch so files upload in parallel
+      // instead of waiting on a full clients/projects reload per file.
+      return service.uploadFile(input, onProgress);
     },
-    [service, refreshData]
+    [service]
   );
 
   const deleteFile = useCallback(
