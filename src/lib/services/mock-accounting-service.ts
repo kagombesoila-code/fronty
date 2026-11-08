@@ -12,19 +12,8 @@ import {
   MonthProjectFileCounts,
 } from "@/types";
 import { IAccountingService } from "./accounting-service";
-import {
-  INITIAL_CLIENTS,
-  INITIAL_MONTH_PROJECTS,
-  INITIAL_FILES,
-} from "./seed-data";
 
-const STORAGE_KEYS = {
-  CLIENTS: "ledgerflow_clients_v2",
-  MONTH_PROJECTS: "ledgerflow_month_projects_v2",
-  FILES: "ledgerflow_files_v2",
-} as const;
-
-function simulateLatency(minMs = 40, maxMs = 120): Promise<void> {
+function simulateLatency(minMs = 20, maxMs = 60): Promise<void> {
   const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -33,11 +22,15 @@ function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
 
+function getStorageKey(userId: string, entity: "clients" | "projects" | "files"): string {
+  return `ledgerflow_u_${userId}_${entity}_v3`;
+}
+
 export class MockAccountingService implements IAccountingService {
   private activeUserId: string = "mock-user-1";
-  private memoryClients: Client[] = [...INITIAL_CLIENTS];
-  private memoryMonthProjects: MonthProject[] = [...INITIAL_MONTH_PROJECTS];
-  private memoryFiles: FileItem[] = [...INITIAL_FILES];
+  private memoryClients = new Map<string, Client[]>();
+  private memoryMonthProjects = new Map<string, MonthProject[]>();
+  private memoryFiles = new Map<string, FileItem[]>();
 
   constructor() {
     this.ensureInitialized();
@@ -51,76 +44,76 @@ export class MockAccountingService implements IAccountingService {
     return this.activeUserId;
   }
 
+  private resolveUid(userId?: string): string {
+    return userId || this.activeUserId || "mock-user-1";
+  }
+
   private ensureInitialized(): void {
     if (!isBrowser()) return;
 
     try {
-      // Clear legacy mock seed data from v1 if present
-      window.localStorage.removeItem("ledgerflow_clients_v1");
-      window.localStorage.removeItem("ledgerflow_month_projects_v1");
-      window.localStorage.removeItem("ledgerflow_files_v1");
-
-      if (!window.localStorage.getItem(STORAGE_KEYS.CLIENTS)) {
-        window.localStorage.setItem(
-          STORAGE_KEYS.CLIENTS,
-          JSON.stringify(INITIAL_CLIENTS)
-        );
-      }
-      if (!window.localStorage.getItem(STORAGE_KEYS.MONTH_PROJECTS)) {
-        window.localStorage.setItem(
-          STORAGE_KEYS.MONTH_PROJECTS,
-          JSON.stringify(INITIAL_MONTH_PROJECTS)
-        );
-      }
-      if (!window.localStorage.getItem(STORAGE_KEYS.FILES)) {
-        window.localStorage.setItem(
-          STORAGE_KEYS.FILES,
-          JSON.stringify(INITIAL_FILES)
-        );
+      // Clear legacy mock seed data from v1, v2, and unversioned keys if present
+      const legacyKeys = [
+        "ledgerflow_clients_v1",
+        "ledgerflow_month_projects_v1",
+        "ledgerflow_files_v1",
+        "ledgerflow_clients_v2",
+        "ledgerflow_month_projects_v2",
+        "ledgerflow_files_v2",
+        "ledgerflow_clients",
+        "ledgerflow_month_projects",
+        "ledgerflow_files",
+      ];
+      for (const key of legacyKeys) {
+        window.localStorage.removeItem(key);
       }
     } catch {
       // LocalStorage access restricted; fallback to in-memory store
     }
   }
 
-  private loadClients(): Client[] {
-    if (!isBrowser()) return [...this.memoryClients];
+  private loadClients(userId?: string): Client[] {
+    const uid = this.resolveUid(userId);
+    if (!isBrowser()) return [...(this.memoryClients.get(uid) || [])];
     try {
-      const data = window.localStorage.getItem(STORAGE_KEYS.CLIENTS);
-      if (!data) return [...this.memoryClients];
+      const data = window.localStorage.getItem(getStorageKey(uid, "clients"));
+      if (!data) return [...(this.memoryClients.get(uid) || [])];
       return JSON.parse(data) as Client[];
     } catch {
-      return [...this.memoryClients];
+      return [...(this.memoryClients.get(uid) || [])];
     }
   }
 
-  private saveClients(clients: Client[]): void {
-    this.memoryClients = clients;
+  private saveClients(clients: Client[], userId?: string): void {
+    const uid = this.resolveUid(userId);
+    this.memoryClients.set(uid, clients);
     if (!isBrowser()) return;
     try {
-      window.localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(clients));
+      window.localStorage.setItem(getStorageKey(uid, "clients"), JSON.stringify(clients));
     } catch {
       // Silently fall back to in-memory
     }
   }
 
-  private loadMonthProjects(): MonthProject[] {
-    if (!isBrowser()) return [...this.memoryMonthProjects];
+  private loadMonthProjects(userId?: string): MonthProject[] {
+    const uid = this.resolveUid(userId);
+    if (!isBrowser()) return [...(this.memoryMonthProjects.get(uid) || [])];
     try {
-      const data = window.localStorage.getItem(STORAGE_KEYS.MONTH_PROJECTS);
-      if (!data) return [...this.memoryMonthProjects];
+      const data = window.localStorage.getItem(getStorageKey(uid, "projects"));
+      if (!data) return [...(this.memoryMonthProjects.get(uid) || [])];
       return JSON.parse(data) as MonthProject[];
     } catch {
-      return [...this.memoryMonthProjects];
+      return [...(this.memoryMonthProjects.get(uid) || [])];
     }
   }
 
-  private saveMonthProjects(projects: MonthProject[]): void {
-    this.memoryMonthProjects = projects;
+  private saveMonthProjects(projects: MonthProject[], userId?: string): void {
+    const uid = this.resolveUid(userId);
+    this.memoryMonthProjects.set(uid, projects);
     if (!isBrowser()) return;
     try {
       window.localStorage.setItem(
-        STORAGE_KEYS.MONTH_PROJECTS,
+        getStorageKey(uid, "projects"),
         JSON.stringify(projects)
       );
     } catch {
@@ -128,22 +121,24 @@ export class MockAccountingService implements IAccountingService {
     }
   }
 
-  private loadFiles(): FileItem[] {
-    if (!isBrowser()) return [...this.memoryFiles];
+  private loadFiles(userId?: string): FileItem[] {
+    const uid = this.resolveUid(userId);
+    if (!isBrowser()) return [...(this.memoryFiles.get(uid) || [])];
     try {
-      const data = window.localStorage.getItem(STORAGE_KEYS.FILES);
-      if (!data) return [...this.memoryFiles];
+      const data = window.localStorage.getItem(getStorageKey(uid, "files"));
+      if (!data) return [...(this.memoryFiles.get(uid) || [])];
       return JSON.parse(data) as FileItem[];
     } catch {
-      return [...this.memoryFiles];
+      return [...(this.memoryFiles.get(uid) || [])];
     }
   }
 
-  private saveFiles(files: FileItem[]): void {
-    this.memoryFiles = files;
+  private saveFiles(files: FileItem[], userId?: string): void {
+    const uid = this.resolveUid(userId);
+    this.memoryFiles.set(uid, files);
     if (!isBrowser()) return;
     try {
-      window.localStorage.setItem(STORAGE_KEYS.FILES, JSON.stringify(files));
+      window.localStorage.setItem(getStorageKey(uid, "files"), JSON.stringify(files));
     } catch {
       // Silently fall back to in-memory
     }
@@ -151,20 +146,21 @@ export class MockAccountingService implements IAccountingService {
 
   // --- Client Methods ---
 
-  async getClients(): Promise<Client[]> {
+  async getClients(userId?: string): Promise<Client[]> {
     await simulateLatency();
-    return this.loadClients();
+    return this.loadClients(userId);
   }
 
-  async getClientById(id: string): Promise<Client | null> {
+  async getClientById(id: string, userId?: string): Promise<Client | null> {
     await simulateLatency();
-    const clients = this.loadClients();
+    const clients = this.loadClients(userId);
     return clients.find((c) => c.id === id) || null;
   }
 
-  async createClient(input: CreateClientInput): Promise<Client> {
+  async createClient(input: CreateClientInput, userId?: string): Promise<Client> {
     await simulateLatency();
-    const clients = this.loadClients();
+    const uid = this.resolveUid(userId);
+    const clients = this.loadClients(uid);
     const newId = `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const now = new Date().toISOString();
 
@@ -183,13 +179,14 @@ export class MockAccountingService implements IAccountingService {
     };
 
     clients.unshift(newClient);
-    this.saveClients(clients);
+    this.saveClients(clients, uid);
     return newClient;
   }
 
-  async updateClient(id: string, input: UpdateClientInput): Promise<Client> {
+  async updateClient(id: string, input: UpdateClientInput, userId?: string): Promise<Client> {
     await simulateLatency();
-    const clients = this.loadClients();
+    const uid = this.resolveUid(userId);
+    const clients = this.loadClients(uid);
     const idx = clients.findIndex((c) => c.id === id);
     if (idx === -1) {
       throw new Error(`Client with id "${id}" was not found.`);
@@ -202,36 +199,38 @@ export class MockAccountingService implements IAccountingService {
     };
 
     clients[idx] = updated;
-    this.saveClients(clients);
+    this.saveClients(clients, uid);
     return updated;
   }
 
-  async deleteClient(id: string): Promise<void> {
+  async deleteClient(id: string, userId?: string): Promise<void> {
     await simulateLatency();
+    const uid = this.resolveUid(userId);
     // 1. Remove client
-    const clients = this.loadClients().filter((c) => c.id !== id);
-    this.saveClients(clients);
+    const clients = this.loadClients(uid).filter((c) => c.id !== id);
+    this.saveClients(clients, uid);
 
     // 2. Cascade delete month projects
-    const allProjects = this.loadMonthProjects();
+    const allProjects = this.loadMonthProjects(uid);
     const projectsToDelete = allProjects.filter((p) => p.clientId === id);
     const remainingProjects = allProjects.filter((p) => p.clientId !== id);
-    this.saveMonthProjects(remainingProjects);
+    this.saveMonthProjects(remainingProjects, uid);
 
     // 3. Cascade delete files
     const projectIdsToDelete = new Set(projectsToDelete.map((p) => p.id));
-    const remainingFiles = this.loadFiles().filter(
+    const remainingFiles = this.loadFiles(uid).filter(
       (f) => f.clientId !== id && !projectIdsToDelete.has(f.monthProjectId)
     );
-    this.saveFiles(remainingFiles);
+    this.saveFiles(remainingFiles, uid);
   }
 
   // --- Month Project Methods ---
 
-  async getMonthProjects(clientId?: string): Promise<MonthProject[]> {
+  async getMonthProjects(clientId?: string, userId?: string): Promise<MonthProject[]> {
     await simulateLatency();
-    const projects = this.loadMonthProjects();
-    const clients = this.loadClients();
+    const uid = this.resolveUid(userId);
+    const projects = this.loadMonthProjects(uid);
+    const clients = this.loadClients(uid);
     const clientMap = new Map(clients.map((c) => [c.id, c.name]));
 
     const hydrated = projects.map((p) => ({
@@ -247,12 +246,14 @@ export class MockAccountingService implements IAccountingService {
     return hydrated;
   }
 
-  async getMonthProjectById(id: string): Promise<MonthProject | null> {
+  async getMonthProjectById(id: string, clientId?: string, userId?: string): Promise<MonthProject | null> {
     await simulateLatency();
-    const projects = this.loadMonthProjects();
+    const uid = this.resolveUid(userId);
+    const projects = this.loadMonthProjects(uid);
     const p = projects.find((proj) => proj.id === id || proj.periodKey === id) || null;
     if (!p) return null;
-    const clients = this.loadClients();
+    if (clientId && p.clientId !== clientId) return null;
+    const clients = this.loadClients(uid);
     const client = clients.find((c) => c.id === p.clientId);
     return {
       ...p,
@@ -262,10 +263,11 @@ export class MockAccountingService implements IAccountingService {
     };
   }
 
-  async createMonthProject(input: CreateMonthProjectInput): Promise<MonthProject> {
+  async createMonthProject(input: CreateMonthProjectInput, userId?: string): Promise<MonthProject> {
     await simulateLatency();
-    const projects = this.loadMonthProjects();
-    const clients = this.loadClients();
+    const uid = this.resolveUid(userId);
+    const projects = this.loadMonthProjects(uid);
+    const clients = this.loadClients(uid);
     const client = clients.find((c) => c.id === input.clientId);
     const clientName = input.clientName || client?.name || "Client";
 
@@ -306,17 +308,20 @@ export class MockAccountingService implements IAccountingService {
     };
 
     projects.unshift(newProject);
-    this.saveMonthProjects(projects);
+    this.saveMonthProjects(projects, uid);
     return newProject;
   }
 
   async updateMonthProjectStatus(
     id: string,
     status: MonthProjectStatus,
-    extra?: Partial<UpdateMonthProjectInput>
+    extra?: Partial<UpdateMonthProjectInput>,
+    _clientId?: string,
+    userId?: string
   ): Promise<MonthProject> {
     await simulateLatency();
-    const projects = this.loadMonthProjects();
+    const uid = this.resolveUid(userId);
+    const projects = this.loadMonthProjects(uid);
     const idx = projects.findIndex((p) => p.id === id);
     if (idx === -1) {
       throw new Error(`Month project with id "${id}" was not found.`);
@@ -335,18 +340,19 @@ export class MockAccountingService implements IAccountingService {
     };
 
     projects[idx] = updated;
-    this.saveMonthProjects(projects);
+    this.saveMonthProjects(projects, uid);
     return updated;
   }
 
-  async deleteMonthProject(id: string): Promise<void> {
+  async deleteMonthProject(id: string, _clientId?: string, userId?: string): Promise<void> {
     await simulateLatency();
-    const projects = this.loadMonthProjects().filter((p) => p.id !== id);
-    this.saveMonthProjects(projects);
+    const uid = this.resolveUid(userId);
+    const projects = this.loadMonthProjects(uid).filter((p) => p.id !== id);
+    this.saveMonthProjects(projects, uid);
 
     // Cascade delete files belonging to this project
-    const remainingFiles = this.loadFiles().filter((f) => f.monthProjectId !== id);
-    this.saveFiles(remainingFiles);
+    const remainingFiles = this.loadFiles(uid).filter((f) => f.monthProjectId !== id);
+    this.saveFiles(remainingFiles, uid);
   }
 
   // --- File Methods ---
@@ -354,10 +360,12 @@ export class MockAccountingService implements IAccountingService {
   async getFiles(
     clientId: string,
     monthProjectId: string,
-    category?: FileCategory
+    category?: FileCategory,
+    userId?: string
   ): Promise<FileItem[]> {
     await simulateLatency();
-    const files = this.loadFiles();
+    const uid = this.resolveUid(userId);
+    const files = this.loadFiles(uid);
     return files.filter((f) => {
       const matchProject =
         f.clientId === clientId && f.monthProjectId === monthProjectId;
@@ -378,7 +386,8 @@ export class MockAccountingService implements IAccountingService {
     } else {
       await simulateLatency();
     }
-    const files = this.loadFiles();
+    const uid = this.resolveUid(input.userId);
+    const files = this.loadFiles(uid);
     const newId = `file-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const now = new Date().toISOString();
 
@@ -391,12 +400,11 @@ export class MockAccountingService implements IAccountingService {
       }
     }
 
-    const userId = input.userId || this.activeUserId;
     const sanitizedName = input.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
     const newFile: FileItem = {
       id: newId,
-      userId,
+      userId: uid,
       clientId: input.clientId,
       monthProjectId: input.monthProjectId,
       name: input.name,
@@ -406,7 +414,7 @@ export class MockAccountingService implements IAccountingService {
       mimeType: input.mimeType,
       storagePath:
         input.storagePath ||
-        `users/${userId}/projects/${input.monthProjectId}/docs/${newId}_${sanitizedName}`,
+        `users/${uid}/projects/${input.monthProjectId}/docs/${newId}_${sanitizedName}`,
       downloadUrl,
       uploadedBy: input.uploadedBy || "Lead CPA",
       uploadedAt: now,
@@ -414,10 +422,10 @@ export class MockAccountingService implements IAccountingService {
     };
 
     files.unshift(newFile);
-    this.saveFiles(files);
+    this.saveFiles(files, uid);
 
     // Update parent month project file counts
-    const projects = this.loadMonthProjects();
+    const projects = this.loadMonthProjects(uid);
     const pIdx = projects.findIndex((p) => p.id === input.monthProjectId);
     if (pIdx !== -1) {
       const p = projects[pIdx];
@@ -426,7 +434,7 @@ export class MockAccountingService implements IAccountingService {
       counts[cat] = (counts[cat] || 0) + 1;
       counts.total = (counts.total || 0) + 1;
       projects[pIdx] = { ...p, fileCounts: counts, updatedAt: now };
-      this.saveMonthProjects(projects);
+      this.saveMonthProjects(projects, uid);
     }
 
     return newFile;
@@ -434,21 +442,21 @@ export class MockAccountingService implements IAccountingService {
 
   async deleteFile(
     fileId: string,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _clientId?: string,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _monthProjectId?: string
+    _monthProjectId?: string,
+    userId?: string
   ): Promise<void> {
     await simulateLatency();
-    const files = this.loadFiles();
+    const uid = this.resolveUid(userId);
+    const files = this.loadFiles(uid);
     const targetFile = files.find((f) => f.id === fileId);
     if (!targetFile) return;
 
     const remainingFiles = files.filter((f) => f.id !== fileId);
-    this.saveFiles(remainingFiles);
+    this.saveFiles(remainingFiles, uid);
 
     // Decrement parent month project file counts
-    const projects = this.loadMonthProjects();
+    const projects = this.loadMonthProjects(uid);
     const pIdx = projects.findIndex((p) => p.id === targetFile.monthProjectId);
     if (pIdx !== -1) {
       const p = projects[pIdx];
@@ -464,36 +472,17 @@ export class MockAccountingService implements IAccountingService {
         fileCounts: counts,
         updatedAt: new Date().toISOString(),
       };
-      this.saveMonthProjects(projects);
+      this.saveMonthProjects(projects, uid);
     }
   }
 
-  async resetToSeed(): Promise<void> {
+  async resetToSeed(userId?: string): Promise<void> {
     await simulateLatency(10, 30);
-    this.memoryClients = [...INITIAL_CLIENTS];
-    this.memoryMonthProjects = [...INITIAL_MONTH_PROJECTS];
-    this.memoryFiles = [...INITIAL_FILES];
-
-    if (isBrowser()) {
-      try {
-        window.localStorage.setItem(
-          STORAGE_KEYS.CLIENTS,
-          JSON.stringify(INITIAL_CLIENTS)
-        );
-        window.localStorage.setItem(
-          STORAGE_KEYS.MONTH_PROJECTS,
-          JSON.stringify(INITIAL_MONTH_PROJECTS)
-        );
-        window.localStorage.setItem(
-          STORAGE_KEYS.FILES,
-          JSON.stringify(INITIAL_FILES)
-        );
-      } catch {
-        // Fallback
-      }
-    }
+    const uid = this.resolveUid(userId);
+    this.saveClients([], uid);
+    this.saveMonthProjects([], uid);
+    this.saveFiles([], uid);
   }
 }
 
-// Singleton instance for client context
 export const defaultAccountingService = new MockAccountingService();

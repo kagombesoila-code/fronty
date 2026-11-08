@@ -13,6 +13,7 @@ interface AddMonthProjectModalProps {
   client?: Client;
   existingProjects?: MonthProject[];
   onCreated?: (project: MonthProject) => void;
+  onOpenAddClient?: () => void;
 }
 
 const PROJECT_TYPE_PRESETS: ProjectType[] = [
@@ -36,6 +37,7 @@ export function AddMonthProjectModal({
   onClose,
   client,
   onCreated,
+  onOpenAddClient,
 }: AddMonthProjectModalProps) {
   const { clients, createMonthProject } = useAccounting();
 
@@ -100,8 +102,20 @@ export function AddMonthProjectModal({
               {client.name}
             </div>
           ) : clients.length === 0 ? (
-            <div className="mt-1.5 rounded border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-500">
-              No clients found. Please create a client first.
+            <div className="mt-1.5 flex items-center justify-between rounded border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-500">
+              <span>No clients found.</span>
+              {onOpenAddClient ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAddClient();
+                  }}
+                  className="font-medium text-zinc-900 underline hover:text-zinc-700"
+                >
+                  Create a client
+                </button>
+              ) : null}
             </div>
           ) : (
             <select
@@ -203,7 +217,7 @@ export function AddMonthProjectModal({
           </button>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !selectedClient}
             className="inline-flex items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}

@@ -6,7 +6,6 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
-  writeBatch,
   increment,
   CollectionReference,
   DocumentData,
@@ -32,11 +31,6 @@ import {
   MonthProjectFileCounts,
 } from "@/types";
 import { IAccountingService } from "./accounting-service";
-import {
-  INITIAL_CLIENTS,
-  INITIAL_MONTH_PROJECTS,
-  INITIAL_FILES,
-} from "./seed-data";
 import { MockAccountingService } from "./mock-accounting-service";
 
 /**
@@ -64,15 +58,11 @@ export function getDocumentStoragePath(
 
 export class FirebaseAccountingService implements IAccountingService {
   private fallbackService = new MockAccountingService();
-  private hasCheckedSeed = false;
-  private isFirebaseAvailable: boolean | null = null;
-  private seedingPromise: Promise<void> | null = null;
   private activeUserId: string | null = null;
 
   setUserId(userId: string | null): void {
     if (this.activeUserId !== userId) {
       this.activeUserId = userId;
-      this.hasCheckedSeed = false;
       this.fallbackService.setUserId(userId);
     }
   }
@@ -121,130 +111,34 @@ export class FirebaseAccountingService implements IAccountingService {
     );
   }
 
-  private async ensureSeeded(userId: string): Promise<void> {
-    if (this.hasCheckedSeed) return;
-    if (this.seedingPromise) {
-      return this.seedingPromise;
-    }
-
-    this.seedingPromise = (async () => {
-      try {
-        const clientsRef = this.getUserClientsRef(userId);
-        const snapshot = await Promise.race([
-          getDocs(clientsRef),
-          new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error("Firestore connection timeout")),
-              3000
-            )
-          ),
-        ]);
-        if (snapshot.empty && INITIAL_CLIENTS.length > 0) {
-          await this.seedInitialData(userId);
-        }
-        this.isFirebaseAvailable = true;
-      } catch (err) {
-        console.warn(
-          "Firestore unreachable or permissions restricted, using local store:",
-          err
-        );
-        this.isFirebaseAvailable = false;
-      } finally {
-        this.hasCheckedSeed = true;
-        this.seedingPromise = null;
-      }
-    })();
-
-    return this.seedingPromise;
-  }
-
-  private async seedInitialData(userId: string): Promise<void> {
-    if (INITIAL_CLIENTS.length === 0) return;
-    const batch = writeBatch(db);
-
-    for (const client of INITIAL_CLIENTS) {
-      const clientRef = doc(db, "users", userId, "clients", client.id);
-      batch.set(clientRef, client);
-    }
-
-    for (const project of INITIAL_MONTH_PROJECTS) {
-      const projectRef = doc(
-        db,
-        "users",
-        userId,
-        "clients",
-        project.clientId,
-        "projects",
-        project.id
-      );
-      batch.set(projectRef, project);
-    }
-
-    for (const file of INITIAL_FILES) {
-      const sanitized = sanitizeFileName(file.name);
-      const storagePath = getDocumentStoragePath(
-        userId,
-        file.monthProjectId,
-        file.id,
-        sanitized
-      );
-      const fileRef = doc(
-        db,
-        "users",
-        userId,
-        "clients",
-        file.clientId,
-        "projects",
-        file.monthProjectId,
-        "documents",
-        file.id
-      );
-      const docData: FileItem = {
-        ...file,
-        userId,
-        url: file.downloadUrl,
-        downloadUrl: file.downloadUrl,
-        storagePath,
-      };
-      batch.set(fileRef, docData);
-    }
-
-    await batch.commit();
-  }
-
   // --- Client Methods ---
 
   async getClients(userId?: string): Promise<Client[]> {
     const uid = this.resolveUserId(userId);
-    await this.ensureSeeded(uid);
     try {
       const clientsRef = this.getUserClientsRef(uid);
       const snapshot = await getDocs(clientsRef);
-      if (!snapshot.empty) {
-        const clients = snapshot.docs.map((d) => d.data() as Client);
-        return clients.sort(
-          (a, b) =>
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-      }
-      return this.fallbackService.getClients();
+      const clients = snapshot.docs.map((d) => d.data() as Client);
+      return clients.sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
     } catch {
-      return this.fallbackService.getClients();
+      return this.fallbackService.getClients(uid);
     }
   }
 
   async getClientById(id: string, userId?: string): Promise<Client | null> {
     const uid = this.resolveUserId(userId);
-    await this.ensureSeeded(uid);
     try {
       const clientRef = doc(db, "users", uid, "clients", id);
       const snap = await getDoc(clientRef);
       if (snap.exists()) {
         return snap.data() as Client;
       }
-      return this.fallbackService.getClientById(id);
+      return null;
     } catch {
-      return this.fallbackService.getClientById(id);
+      return this.fallbackService.getClientById(id, uid);
     }
   }
 
@@ -271,11 +165,11 @@ export class FirebaseAccountingService implements IAccountingService {
       const clientRef = doc(db, "users", uid, "clients", newId);
       await setDoc(clientRef, newClient);
       await this.fallbackService
-        .createClient({ ...input, name: input.name } as CreateClientInput)
+        .createClient({ ...input, name: input.name } as CreateClientInput, uid)
         .catch(() => {});
       return newClient;
     } catch {
-      return this.fallbackService.createClient(input);
+      return this.fallbackService.createClient(input, uid);
     }
   }
 
@@ -290,7 +184,7 @@ export class FirebaseAccountingService implements IAccountingService {
       const clientRef = doc(db, "users", uid, "clients", id);
       const snap = await getDoc(clientRef);
       if (!snap.exists()) {
-        return this.fallbackService.updateClient(id, input);
+        return this.fallbackService.updateClient(id, input, uid);
       }
       const existing = snap.data() as Client;
       const updated: Client = {
@@ -299,10 +193,10 @@ export class FirebaseAccountingService implements IAccountingService {
         updatedAt: now,
       };
       await updateDoc(clientRef, { ...input, updatedAt: now });
-      await this.fallbackService.updateClient(id, input).catch(() => {});
+      await this.fallbackService.updateClient(id, input, uid).catch(() => {});
       return updated;
     } catch {
-      return this.fallbackService.updateClient(id, input);
+      return this.fallbackService.updateClient(id, input, uid);
     }
   }
 
@@ -329,9 +223,9 @@ export class FirebaseAccountingService implements IAccountingService {
 
       // Delete the client doc
       await deleteDoc(doc(db, "users", uid, "clients", id));
-      await this.fallbackService.deleteClient(id).catch(() => {});
+      await this.fallbackService.deleteClient(id, uid).catch(() => {});
     } catch {
-      await this.fallbackService.deleteClient(id);
+      await this.fallbackService.deleteClient(id, uid);
     }
   }
 
@@ -342,21 +236,18 @@ export class FirebaseAccountingService implements IAccountingService {
     userId?: string
   ): Promise<MonthProject[]> {
     const uid = this.resolveUserId(userId);
-    await this.ensureSeeded(uid);
     try {
       if (clientId) {
         const projectsRef = this.getUserProjectsRef(uid, clientId);
         const snap = await getDocs(projectsRef);
-        if (!snap.empty) {
-          return snap.docs
-            .map((d) => d.data() as MonthProject)
-            .sort(
-              (a, b) =>
-                b.year - a.year ||
-                b.month - a.month ||
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-        }
+        return snap.docs
+          .map((d) => d.data() as MonthProject)
+          .sort(
+            (a, b) =>
+              b.year - a.year ||
+              b.month - a.month ||
+              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
       } else {
         // Retrieve projects across all clients for this user
         const clientsRef = this.getUserClientsRef(uid);
@@ -373,18 +264,15 @@ export class FirebaseAccountingService implements IAccountingService {
           })
         );
 
-        if (allProjects.length > 0) {
-          return allProjects.sort(
-            (a, b) =>
-              b.year - a.year ||
-              b.month - a.month ||
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-        }
+        return allProjects.sort(
+          (a, b) =>
+            b.year - a.year ||
+            b.month - a.month ||
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
       }
-      return this.fallbackService.getMonthProjects(clientId);
     } catch {
-      return this.fallbackService.getMonthProjects(clientId);
+      return this.fallbackService.getMonthProjects(clientId, uid);
     }
   }
 
@@ -394,7 +282,6 @@ export class FirebaseAccountingService implements IAccountingService {
     userId?: string
   ): Promise<MonthProject | null> {
     const uid = this.resolveUserId(userId);
-    await this.ensureSeeded(uid);
     try {
       if (clientId) {
         const projectRef = doc(db, "users", uid, "clients", clientId, "projects", id);
@@ -402,6 +289,7 @@ export class FirebaseAccountingService implements IAccountingService {
         if (snap.exists()) {
           return snap.data() as MonthProject;
         }
+        return null;
       } else {
         const clients = await this.getClients(uid);
         for (const client of clients) {
@@ -411,10 +299,10 @@ export class FirebaseAccountingService implements IAccountingService {
             return snap.data() as MonthProject;
           }
         }
+        return null;
       }
-      return this.fallbackService.getMonthProjectById(id);
     } catch {
-      return this.fallbackService.getMonthProjectById(id);
+      return this.fallbackService.getMonthProjectById(id, clientId, uid);
     }
   }
 
@@ -470,10 +358,10 @@ export class FirebaseAccountingService implements IAccountingService {
         newId
       );
       await setDoc(projectRef, newProject);
-      await this.fallbackService.createMonthProject(input).catch(() => {});
+      await this.fallbackService.createMonthProject(input, uid).catch(() => {});
       return newProject;
     } catch {
-      return this.fallbackService.createMonthProject(input);
+      return this.fallbackService.createMonthProject(input, uid);
     }
   }
 
@@ -530,14 +418,14 @@ export class FirebaseAccountingService implements IAccountingService {
             updatedAt: now,
           });
           await this.fallbackService
-            .updateMonthProjectStatus(id, status, extra)
+            .updateMonthProjectStatus(id, status, extra, resolvedClientId, uid)
             .catch(() => {});
           return updated;
         }
       }
-      return this.fallbackService.updateMonthProjectStatus(id, status, extra);
+      return this.fallbackService.updateMonthProjectStatus(id, status, extra, resolvedClientId, uid);
     } catch {
-      return this.fallbackService.updateMonthProjectStatus(id, status, extra);
+      return this.fallbackService.updateMonthProjectStatus(id, status, extra, clientId, uid);
     }
   }
 
@@ -584,9 +472,9 @@ export class FirebaseAccountingService implements IAccountingService {
         );
         await deleteDoc(projectRef);
       }
-      await this.fallbackService.deleteMonthProject(id).catch(() => {});
+      await this.fallbackService.deleteMonthProject(id, resolvedClientId, uid).catch(() => {});
     } catch {
-      await this.fallbackService.deleteMonthProject(id);
+      await this.fallbackService.deleteMonthProject(id, clientId, uid);
     }
   }
 
@@ -599,31 +487,27 @@ export class FirebaseAccountingService implements IAccountingService {
     userId?: string
   ): Promise<FileItem[]> {
     const uid = this.resolveUserId(userId);
-    await this.ensureSeeded(uid);
     try {
       const docsRef = this.getUserDocumentsRef(uid, clientId, monthProjectId);
       const snap = await getDocs(docsRef);
-      if (!snap.empty) {
-        const files = snap.docs.map((d) => {
-          const data = d.data() as FileItem;
-          const resolvedUrl = data.url || data.downloadUrl || "#";
-          return {
-            ...data,
-            url: resolvedUrl,
-            downloadUrl: data.downloadUrl || resolvedUrl,
-          };
-        });
-        const filtered = category
-          ? files.filter((f) => f.category === category)
-          : files;
-        return filtered.sort(
-          (a, b) =>
-            new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
-        );
-      }
-      return this.fallbackService.getFiles(clientId, monthProjectId, category);
+      const files = snap.docs.map((d) => {
+        const data = d.data() as FileItem;
+        const resolvedUrl = data.url || data.downloadUrl || "#";
+        return {
+          ...data,
+          url: resolvedUrl,
+          downloadUrl: data.downloadUrl || resolvedUrl,
+        };
+      });
+      const filtered = category
+        ? files.filter((f) => f.category === category)
+        : files;
+      return filtered.sort(
+        (a, b) =>
+          new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+      );
     } catch {
-      return this.fallbackService.getFiles(clientId, monthProjectId, category);
+      return this.fallbackService.getFiles(clientId, monthProjectId, category, uid);
     }
   }
 
@@ -671,8 +555,6 @@ export class FirebaseAccountingService implements IAccountingService {
         onProgress?.(100);
       }
 
-      // Stamp the document with the moment the transfer actually finished,
-      // not the moment the upload was queued.
       const now = new Date().toISOString();
 
       const newDoc: FileItem = {
@@ -716,7 +598,6 @@ export class FirebaseAccountingService implements IAccountingService {
         input.monthProjectId
       );
 
-      // Both writes are independent; run them concurrently to save a round trip.
       await Promise.all([
         setDoc(docRef, newDoc),
         updateDoc(projectRef, {
@@ -726,7 +607,6 @@ export class FirebaseAccountingService implements IAccountingService {
         }).catch(() => {}),
       ]);
 
-      // Keep the local fallback in sync without making the user wait on it.
       void this.fallbackService
         .uploadFile({ ...input, userId: uid })
         .catch(() => {});
@@ -823,23 +703,15 @@ export class FirebaseAccountingService implements IAccountingService {
         }
       }
 
-      await this.fallbackService.deleteFile(fileId).catch(() => {});
+      await this.fallbackService.deleteFile(fileId, resolvedClientId, resolvedProjectId, uid).catch(() => {});
     } catch {
-      await this.fallbackService.deleteFile(fileId);
+      await this.fallbackService.deleteFile(fileId, clientId, monthProjectId, uid);
     }
   }
 
   async resetToSeed(userId?: string): Promise<void> {
     const uid = this.resolveUserId(userId);
-    this.hasCheckedSeed = false;
-    await this.fallbackService.resetToSeed();
-    if (INITIAL_CLIENTS.length > 0) {
-      try {
-        await this.seedInitialData(uid);
-      } catch {
-        // Ignore if offline
-      }
-    }
+    await this.fallbackService.resetToSeed(uid);
   }
 }
 

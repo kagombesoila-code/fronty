@@ -18,7 +18,7 @@ export function Breadcrumbs() {
 
   // Extract route parameters from pathname as fallback/synchronization
   const pathParts = pathname.split("/").filter(Boolean);
-  // e.g. ["clients", "client-acme"] or ["clients", "client-acme", "months", "2026-10"]
+  // e.g. ["clients", clientId] or ["clients", clientId, "months", monthId]
   const urlClientId = pathParts[0] === "clients" && pathParts[1] ? pathParts[1] : null;
   const urlMonthId =
     pathParts[0] === "clients" && pathParts[2] === "months" && pathParts[3]

@@ -154,11 +154,12 @@ export function AccountingProvider({
     try {
       await signInAnonymously(auth);
     } catch {
-      // Fallback: try demo email if anonymous is disabled on project
+      // Fallback: try isolated guest email if anonymous is disabled on project
+      const guestEmail = `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}@ledgerflow.com`;
       try {
-        await signInWithEmailAndPassword(auth, "demo@ledgerflow.com", "DemoPassword123!");
+        await createUserWithEmailAndPassword(auth, guestEmail, "GuestPassword123!");
       } catch {
-        await createUserWithEmailAndPassword(auth, "demo@ledgerflow.com", "DemoPassword123!");
+        await signInWithEmailAndPassword(auth, "demo@ledgerflow.com", "DemoPassword123!");
       }
     }
   }, []);

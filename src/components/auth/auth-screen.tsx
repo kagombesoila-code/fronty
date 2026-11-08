@@ -58,10 +58,10 @@ export function AuthScreen() {
             <Lock className="h-5 w-5" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-zinc-900">
-            LedgerFlow CPA Workspace
+            LedgerFlow Workspace
           </h1>
           <p className="mt-1 text-xs text-zinc-500">
-            Sign in to access your user-isolated clients, projects, and documents.
+            Sign in or register to manage your clients, projects, and documents from scratch.
           </p>
         </div>
 
@@ -115,7 +115,7 @@ export function AuthScreen() {
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <>
-                <span>{isSignUp ? "Create CPA Account" : "Sign In"}</span>
+                <span>{isSignUp ? "Create Account" : "Sign In"}</span>
                 <ArrowRight className="h-4 w-4" />
               </>
             )}

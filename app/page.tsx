@@ -7,12 +7,14 @@ import { toast } from "sonner";
 import { MonthProject } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { AddMonthProjectModal } from "@/components/months/add-month-project-modal";
+import { AddClientModal } from "@/components/clients/add-client-modal";
 import { DeleteProjectModal } from "@/components/months/delete-project-modal";
 
 export default function ProjectsPage() {
-  const { monthProjects, isLoading, deleteMonthProject } = useAccounting();
+  const { clients, monthProjects, isLoading, deleteMonthProject } = useAccounting();
 
   const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [addClientOpen, setAddClientOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<MonthProject | null>(null);
 
   const handleDeleteConfirm = async () => {
@@ -48,6 +50,21 @@ export default function ProjectsPage() {
       {isLoading ? (
         <div className="rounded border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
           Loading projects...
+        </div>
+      ) : clients.length === 0 ? (
+        <div className="rounded border border-zinc-200 bg-white p-12 text-center">
+          <p className="text-sm font-medium text-zinc-900">No clients yet</p>
+          <p className="mt-1 text-sm text-zinc-500">
+            Create your first client to get started, then add projects and upload documents.
+          </p>
+          <button
+            type="button"
+            onClick={() => setAddClientOpen(true)}
+            className="mt-4 inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Create Client
+          </button>
         </div>
       ) : monthProjects.length === 0 ? (
         <div className="rounded border border-zinc-200 bg-white p-12 text-center">
@@ -113,6 +130,14 @@ export default function ProjectsPage() {
       <AddMonthProjectModal
         open={addProjectOpen}
         onClose={() => setAddProjectOpen(false)}
+        onOpenAddClient={() => setAddClientOpen(true)}
+      />
+
+      {/* Add Client Modal */}
+      <AddClientModal
+        open={addClientOpen}
+        onClose={() => setAddClientOpen(false)}
+        onCreated={() => setAddProjectOpen(true)}
       />
 
       {/* Delete Project Modal */}
