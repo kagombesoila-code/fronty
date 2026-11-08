@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Client, MonthProject, ProjectType } from "@/types";
@@ -47,6 +47,21 @@ export function AddMonthProjectModal({
   const [projectTime, setProjectTime] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Synchronize client selection whenever modal opens or client list updates
+  useEffect(() => {
+    if (open) {
+      if (client?.id) {
+        setClientId(client.id);
+      } else if (clientId && clients.some((c) => c.id === clientId)) {
+        // Keep current valid selection
+      } else if (clients.length > 0) {
+        setClientId(clients[0].id);
+      } else {
+        setClientId("");
+      }
+    }
+  }, [open, client, clients]);
+
   const selectedClient = client || clients.find((c) => c.id === clientId) || clients[0];
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -79,6 +94,9 @@ export function AddMonthProjectModal({
       toast.success("Project created", {
         description: `${selectedClient.name} · ${finalType} (${projectTime.trim()})`,
       });
+      setProjectTime("");
+      setCustomType("");
+      setProjectType("Tax Filing");
       onCreated?.(created);
       onClose();
     } catch (err) {

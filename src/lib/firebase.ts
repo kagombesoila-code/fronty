@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAnalytics, isSupported } from "firebase/analytics";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore, getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getAuth } from "firebase/auth";
 
@@ -19,8 +19,19 @@ export const firebaseConfig = {
 // Initialize Firebase (prevent re-initialization during Next.js hot reloads)
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
+// Initialize Firestore with ignoreUndefinedProperties to prevent fatal crashes
+// when optional fields like notes are omitted.
+let firestoreDb;
+try {
+  firestoreDb = initializeFirestore(app, {
+    ignoreUndefinedProperties: true,
+  });
+} catch {
+  firestoreDb = getFirestore(app);
+}
+
 // Core Firebase services ready for use across the app
-export const db = getFirestore(app);
+export const db = firestoreDb;
 export const storage = getStorage(app);
 export const auth = getAuth(app);
 

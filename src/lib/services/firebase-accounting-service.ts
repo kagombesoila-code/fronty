@@ -263,8 +263,13 @@ export class FirebaseAccountingService implements IAccountingService {
           clientsSnap.docs.map(async (cDoc) => {
             const projectsRef = this.getUserProjectsRef(uid, cDoc.id);
             const pSnap = await getDocs(projectsRef);
+            const clientData = cDoc.data() as Client;
             pSnap.docs.forEach((pDoc) => {
-              allProjects.push(pDoc.data() as MonthProject);
+              const pData = pDoc.data() as MonthProject;
+              allProjects.push({
+                ...pData,
+                clientName: pData.clientName || clientData?.name || "Client",
+              });
             });
           })
         );
@@ -347,7 +352,7 @@ export class FirebaseAccountingService implements IAccountingService {
       status: input.status || "open",
       targetCloseDate: input.targetCloseDate || now.split("T")[0],
       fileCounts: emptyCounts,
-      notes: input.notes,
+      notes: input.notes || "",
       createdAt: now,
       updatedAt: now,
     };
@@ -585,7 +590,7 @@ export class FirebaseAccountingService implements IAccountingService {
         storagePath,
         uploadedBy: input.uploadedBy || "Lead CPA",
         uploadedAt: now,
-        notes: input.notes,
+        notes: input.notes || "",
         extractionStatus: initialExtractionStatus,
       };
 

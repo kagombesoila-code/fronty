@@ -82,14 +82,14 @@ export class MockAccountingService implements IAccountingService {
   private loadClients(userId?: string): Client[] {
     const uid = this.resolveUid(userId);
     if (!this.memoryClients.has(uid)) {
-      this.memoryClients.set(uid, [...INITIAL_CLIENTS]);
+      this.memoryClients.set(uid, []);
     }
     if (!isBrowser()) return [...(this.memoryClients.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "clients"));
       if (!data) {
-        this.saveClients(INITIAL_CLIENTS, uid);
-        return [...INITIAL_CLIENTS];
+        this.saveClients([], uid);
+        return [];
       }
       return JSON.parse(data) as Client[];
     } catch {
@@ -111,14 +111,14 @@ export class MockAccountingService implements IAccountingService {
   private loadMonthProjects(userId?: string): MonthProject[] {
     const uid = this.resolveUid(userId);
     if (!this.memoryMonthProjects.has(uid)) {
-      this.memoryMonthProjects.set(uid, [...INITIAL_MONTH_PROJECTS]);
+      this.memoryMonthProjects.set(uid, []);
     }
     if (!isBrowser()) return [...(this.memoryMonthProjects.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "projects"));
       if (!data) {
-        this.saveMonthProjects(INITIAL_MONTH_PROJECTS, uid);
-        return [...INITIAL_MONTH_PROJECTS];
+        this.saveMonthProjects([], uid);
+        return [];
       }
       return JSON.parse(data) as MonthProject[];
     } catch {
@@ -143,14 +143,14 @@ export class MockAccountingService implements IAccountingService {
   private loadFiles(userId?: string): FileItem[] {
     const uid = this.resolveUid(userId);
     if (!this.memoryFiles.has(uid)) {
-      this.memoryFiles.set(uid, [...INITIAL_FILES]);
+      this.memoryFiles.set(uid, []);
     }
     if (!isBrowser()) return [...(this.memoryFiles.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "files"));
       if (!data) {
-        this.saveFiles(INITIAL_FILES, uid);
-        return [...INITIAL_FILES];
+        this.saveFiles([], uid);
+        return [];
       }
       return JSON.parse(data) as FileItem[];
     } catch {

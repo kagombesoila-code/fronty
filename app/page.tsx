@@ -38,7 +38,13 @@ export default function ProjectsPage() {
         </h1>
         <button
           type="button"
-          onClick={() => setAddProjectOpen(true)}
+          onClick={() => {
+            if (clients.length === 0) {
+              setAddClientOpen(true);
+            } else {
+              setAddProjectOpen(true);
+            }
+          }}
           className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
         >
           <Plus className="h-4 w-4" />

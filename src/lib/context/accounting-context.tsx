@@ -198,6 +198,7 @@ export function AccountingProvider({
   const createClient = useCallback(
     async (input: CreateClientInput) => {
       const created = await service.createClient(input);
+      setClients((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
       await refreshData();
       return created;
     },
@@ -207,6 +208,7 @@ export function AccountingProvider({
   const updateClient = useCallback(
     async (id: string, input: UpdateClientInput) => {
       const updated = await service.updateClient(id, input);
+      setClients((prev) => prev.map((c) => (c.id === id ? updated : c)));
       await refreshData();
       return updated;
     },
@@ -216,6 +218,8 @@ export function AccountingProvider({
   const deleteClient = useCallback(
     async (id: string) => {
       await service.deleteClient(id);
+      setClients((prev) => prev.filter((c) => c.id !== id));
+      setMonthProjects((prev) => prev.filter((p) => p.clientId !== id));
       if (activeClientId === id) {
         setActiveClientId(null);
         setActiveMonthProjectId(null);
@@ -228,6 +232,7 @@ export function AccountingProvider({
   const createMonthProject = useCallback(
     async (input: CreateMonthProjectInput) => {
       const created = await service.createMonthProject(input);
+      setMonthProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
       await refreshData();
       return created;
     },
@@ -241,6 +246,7 @@ export function AccountingProvider({
       extra?: Partial<UpdateMonthProjectInput>
     ) => {
       const updated = await service.updateMonthProjectStatus(id, status, extra);
+      setMonthProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
       await refreshData();
       return updated;
     },
@@ -250,6 +256,7 @@ export function AccountingProvider({
   const deleteMonthProject = useCallback(
     async (id: string) => {
       await service.deleteMonthProject(id);
+      setMonthProjects((prev) => prev.filter((p) => p.id !== id));
       if (activeMonthProjectId === id) {
         setActiveMonthProjectId(null);
       }
