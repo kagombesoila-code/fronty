@@ -7,6 +7,7 @@ import {
   updateDoc,
   deleteDoc,
   increment,
+  deleteField,
   CollectionReference,
   DocumentData,
 } from "firebase/firestore";
@@ -30,6 +31,8 @@ import {
   FileCategory,
   MonthProjectFileCounts,
 } from "@/types";
+import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
+import { extractPdfWithKaunty } from "./kaunty-extraction-client";
 import { IAccountingService } from "./accounting-service";
 import { MockAccountingService } from "./mock-accounting-service";
 
@@ -59,6 +62,8 @@ export function getDocumentStoragePath(
 export class FirebaseAccountingService implements IAccountingService {
   private fallbackService = new MockAccountingService();
   private activeUserId: string | null = null;
+  private cachedInMemoryFiles = new Map<string, File>();
+  private activeProjectLocks = new Set<string>();
 
   setUserId(userId: string | null): void {
     if (this.activeUserId !== userId) {
@@ -555,7 +560,16 @@ export class FirebaseAccountingService implements IAccountingService {
         onProgress?.(100);
       }
 
+      if (input.file) {
+        this.cachedInMemoryFiles.set(docId, input.file);
+        // Clean up cached File instance after 10 minutes to avoid memory leaks
+        setTimeout(() => {
+          this.cachedInMemoryFiles.delete(docId);
+        }, 10 * 60 * 1000);
+      }
+
       const now = new Date().toISOString();
+      const initialExtractionStatus = getInitialExtractionStatus(input.name, input.mimeType);
 
       const newDoc: FileItem = {
         id: docId,
@@ -572,6 +586,7 @@ export class FirebaseAccountingService implements IAccountingService {
         uploadedBy: input.uploadedBy || "Lead CPA",
         uploadedAt: now,
         notes: input.notes,
+        extractionStatus: initialExtractionStatus,
       };
 
       // Write document metadata to users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}
@@ -706,6 +721,135 @@ export class FirebaseAccountingService implements IAccountingService {
       await this.fallbackService.deleteFile(fileId, resolvedClientId, resolvedProjectId, uid).catch(() => {});
     } catch {
       await this.fallbackService.deleteFile(fileId, clientId, monthProjectId, uid);
+    }
+  }
+
+  async extractDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem> {
+    const uid = this.resolveUserId(userId);
+    const fileRef = doc(
+      db,
+      "users",
+      uid,
+      "clients",
+      clientId,
+      "projects",
+      monthProjectId,
+      "documents",
+      fileId
+    );
+
+    const snap = await getDoc(fileRef);
+    if (!snap.exists()) {
+      return this.fallbackService.extractDocument(fileId, clientId, monthProjectId, uid);
+    }
+
+    const fileData = snap.data() as FileItem;
+
+    if (!isPdfInvoiceFile(fileData.name, fileData.mimeType)) {
+      if (fileData.extractionStatus !== "skipped") {
+        await updateDoc(fileRef, { extractionStatus: "skipped" }).catch(() => {});
+      }
+      return { ...fileData, extractionStatus: "skipped" };
+    }
+
+    // Set status to extracting
+    await updateDoc(fileRef, { extractionStatus: "extracting" });
+
+    const inMemoryFile = this.cachedInMemoryFiles.get(fileId);
+    this.cachedInMemoryFiles.delete(fileId);
+
+    try {
+      const canonical = await extractPdfWithKaunty({
+        file: inMemoryFile,
+        fileUrl: fileData.downloadUrl || fileData.url,
+        fileName: fileData.name,
+        mimeType: fileData.mimeType,
+      });
+
+      const now = new Date().toISOString();
+      await updateDoc(fileRef, {
+        extractionStatus: "completed",
+        extractionData: canonical,
+        extractedAt: now,
+        extractionError: deleteField(),
+      });
+
+      const updated: FileItem = {
+        ...fileData,
+        extractionStatus: "completed",
+        extractionData: canonical,
+        extractedAt: now,
+      };
+      delete updated.extractionError;
+
+      void this.fallbackService
+        .extractDocument(fileId, clientId, monthProjectId, uid)
+        .catch(() => {});
+
+      return updated;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Extraction failed";
+      await updateDoc(fileRef, {
+        extractionStatus: "failed",
+        extractionError: errMsg,
+      });
+      return {
+        ...fileData,
+        extractionStatus: "failed",
+        extractionError: errMsg,
+      };
+    }
+  }
+
+  async processProjectDocumentExtractions(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<void> {
+    const uid = this.resolveUserId(userId);
+    const lockKey = `${uid}:${clientId}:${monthProjectId}`;
+
+    if (this.activeProjectLocks.has(lockKey)) {
+      return;
+    }
+
+    this.activeProjectLocks.add(lockKey);
+
+    try {
+      // Loop sequentially until all pending PDFs are extracted
+      while (true) {
+        const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
+        const nextPending = files.find(
+          (f) =>
+            isPdfInvoiceFile(f.name, f.mimeType) &&
+            (f.extractionStatus === "pending" ||
+              (!f.extractionStatus && f.mimeType === "application/pdf"))
+        );
+
+        if (!nextPending) {
+          break;
+        }
+
+        try {
+          const updated = await this.extractDocument(
+            nextPending.id,
+            clientId,
+            monthProjectId,
+            uid
+          );
+          onFileUpdated?.(updated);
+        } catch (extractionError) {
+          console.error("Sequential extraction error for document:", nextPending.id, extractionError);
+        }
+      }
+    } finally {
+      this.activeProjectLocks.delete(lockKey);
     }
   }
 

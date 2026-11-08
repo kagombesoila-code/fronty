@@ -8,6 +8,7 @@ This repository hosts the **frontend web application** for the accounting worksp
 │                   Next.js 16 (App Router)              │
 │        React 19 • Tailwind CSS v4 • Lucide Icons       │
 │        Two-Tab Workspace: [ Projects ]  [ Clients ]    │
+│        Quiet Progress Display (e.g. "1/10 extracted")   │
 └───────────────────────────┬────────────────────────────┘
                             │
                             ▼
@@ -21,7 +22,14 @@ This repository hosts the **frontend web application** for the accounting worksp
  │    Local Reactive Store   │   │  Firebase Backend         │
  │  - In-memory / LocalStore │   │  - Cloud Firestore        │
  │  - Instant Seeding        │   │  - Firebase Cloud Storage │
- └───────────────────────────┘   └───────────────────────────┘
+ └───────────────────────────┘   └─────────────┬─────────────┘
+                                               │
+                                               ▼
+                                 ┌───────────────────────────┐
+                                 │ Document Extraction API   │
+                                 │ Kaunty Run App (Cloud Run)│
+                                 │ 1-by-1 sequential loop    │
+                                 └───────────────────────────┘
 ```
 
 ---
@@ -123,15 +131,23 @@ export interface CreateMonthProjectInput {
 ```
 
 ### 3. File Item & Supported File Formats (`src/types/file-item.ts`)
-Files belong directly to a project and support **Images**, **PDFs**, **Excel & Macro-Enabled Excel**, and **Word Documents**:
+Files belong directly to a project and support **Images**, **PDFs**, **Excel & Macro-Enabled Excel**, and **Word Documents**. Extraction is format-driven with zero manual classification overhead: all `.pdf` documents are treated as invoices and are eligible for extraction, while Excel formats (`.xlsx`, `.xlsm`, `.xls`, `.csv`) represent prefilled working sheets and are skipped.
 
 ```typescript
 export type SupportedFileKind =
   | "image"        // .png, .jpg, .jpeg, .webp, .gif
-  | "pdf"          // .pdf
-  | "excel_macro"  // .xlsm, .xlsb
-  | "excel"        // .xlsx, .xls, .csv
+  | "pdf"          // .pdf (treated as invoices; eligible for extraction)
+  | "excel_macro"  // .xlsm, .xlsb (prefilled Excel; skipped from extraction)
+  | "excel"        // .xlsx, .xls, .csv (prefilled Excel; skipped from extraction)
   | "doc";         // .docx, .doc
+
+export type ExtractionStatus =
+  | "idle"        // Not yet queued
+  | "pending"     // Queued for extraction (.pdf files upon landing)
+  | "extracting"  // Currently calling the extraction API
+  | "completed"   // Extraction succeeded and data stored in Firestore
+  | "failed"      // Extraction failed
+  | "skipped";    // Non-PDF files (e.g. prefilled Excel, images, docs)
 
 export const ALLOWED_FILE_EXTENSIONS = [
   // Images
@@ -166,6 +182,11 @@ export interface FileItem {
   mimeType: string;                // MIME type
   uploadedBy: string;              // Uploader identifier
   uploadedAt: string;              // ISO timestamp
+  // Extraction Lifecycle Fields (Format-Driven: .pdf files)
+  extractionStatus?: ExtractionStatus;// Progress status
+  extractionData?: Record<string, unknown>; // Parsed result stored directly on the document
+  extractedAt?: string;            // ISO timestamp of completion
+  extractionError?: string;        // Error message if extraction failed
 }
 
 export interface UploadFileInput {
@@ -192,14 +213,43 @@ users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}
 ### Upload & Display Lifecycle
 1. **Upload Binary to Firebase Storage**: Upload the `File` to `users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}`.
 2. **Resolve Display URL**: Retrieve the public/signed display URL via `getDownloadURL(storageRef)`.
-3. **Save Firestore Document**: Write `{ id, name, url, downloadUrl, storagePath, ... }` to Firestore under `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`.
-4. **Display & Delete**: Render the file preview directly from `url` (`downloadUrl`), and use `storagePath` to delete the binary from Firebase Storage when the Firestore document is deleted.
+3. **Save Firestore Document**: Write `{ id, name, url, downloadUrl, storagePath, extractionStatus: isPdf ? "pending" : "skipped", ... }` to Firestore under `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`.
+4. **Trigger Extraction Loop**: Automatically invoke the extraction loop for `.pdf` invoice documents.
+5. **Display & Delete**: Render the file preview directly from `url` (`downloadUrl`), and use `storagePath` to delete the binary from Firebase Storage when the Firestore document is deleted.
 
 ---
 
-## 5. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
+## 5. Document Extraction Pipeline & Kaunty API Integration
+
+### API Specification
+* **Endpoint**: `https://kaunty-api-72527471091.us-central1.run.app`
+* **Concurrency Model**: **One document at a time** (sequential loop).
+* **Format-Driven Eligibility**:
+  * **Eligible**: `.pdf` documents (invoices)
+  * **Excluded / Skipped**: Excel formats (`.xlsx`, `.xlsm`, `.xls`, `.csv`), images, and word documents.
+
+### Extraction Loop Flow
+1. **Trigger on Landing**: When documents land into a project (either single upload or batch drag-and-drop), the frontend / service initiates a sequential processing queue for any `.pdf` documents.
+2. **Sequential Invocation**:
+   * For each `.pdf` invoice document, update `extractionStatus` to `"extracting"`.
+   * Dispatch the document (file reference / URL / payload) to the Kaunty API endpoint.
+   * Receive the structured extraction payload back from the API.
+3. **Colocated Firestore Persistence**:
+   * Save the resulting payload directly inside the existing Firestore document path:
+     `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`
+   * Update `extractionStatus: "completed"`, `extractionData: <payload>`, and `extractedAt: new Date().toISOString()`.
+   * If an error occurs, update `extractionStatus: "failed"` and store `extractionError`.
+4. **UI Presentation Rule (Anti-Slop Discipline)**:
+   * **Do not render raw extracted payload**: The parsed fields (line items, totals, raw JSON) remain silently stored in Firestore and are **not** rendered in the file list or preview to preserve radical interface simplicity.
+   * **Subtle Extraction Indicator**: The project view displays a quiet extraction progress counter (e.g., `1/10 extracted`) calculated across the project's PDF invoices:
+     `{completedCount}/{totalPdfCount} extracted` (e.g., `3/8 extracted`).
+
+---
+
+## 6. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
 
 The existing `IAccountingService` contract continues to power both `MockAccountingService` and `FirebaseAccountingService`:
 * **Clients**: `getClients()`, `getClientById(id)`, `createClient(input)`, `deleteClient(id)`
 * **Projects**: `getMonthProjects(clientId?)` (returns all projects for the **Projects** tab when `clientId` is omitted, or a single client's projects when `clientId` is passed), `getMonthProjectById(id)`, `createMonthProject(input)`, `deleteMonthProject(id)`
 * **Files**: `getFiles(clientId, projectId)` (returns the flat list of files in the project), `uploadFile(input, onProgress?)`, `deleteFile(fileId, clientId?, projectId?)`
+* **Extraction**: `extractDocument(fileId, clientId, projectId)` and batch runner `processProjectDocumentExtractions(clientId, projectId)` to run the sequential loop and update Firestore status.

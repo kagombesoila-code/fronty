@@ -11,6 +11,13 @@ import {
   FileCategory,
   MonthProjectFileCounts,
 } from "@/types";
+import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
+import { buildMockETIMSExtraction } from "./kaunty-extraction-client";
+import {
+  INITIAL_CLIENTS,
+  INITIAL_MONTH_PROJECTS,
+  INITIAL_FILES,
+} from "./seed-data";
 import { IAccountingService } from "./accounting-service";
 
 function simulateLatency(minMs = 20, maxMs = 60): Promise<void> {
@@ -74,10 +81,16 @@ export class MockAccountingService implements IAccountingService {
 
   private loadClients(userId?: string): Client[] {
     const uid = this.resolveUid(userId);
+    if (!this.memoryClients.has(uid)) {
+      this.memoryClients.set(uid, [...INITIAL_CLIENTS]);
+    }
     if (!isBrowser()) return [...(this.memoryClients.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "clients"));
-      if (!data) return [...(this.memoryClients.get(uid) || [])];
+      if (!data) {
+        this.saveClients(INITIAL_CLIENTS, uid);
+        return [...INITIAL_CLIENTS];
+      }
       return JSON.parse(data) as Client[];
     } catch {
       return [...(this.memoryClients.get(uid) || [])];
@@ -97,10 +110,16 @@ export class MockAccountingService implements IAccountingService {
 
   private loadMonthProjects(userId?: string): MonthProject[] {
     const uid = this.resolveUid(userId);
+    if (!this.memoryMonthProjects.has(uid)) {
+      this.memoryMonthProjects.set(uid, [...INITIAL_MONTH_PROJECTS]);
+    }
     if (!isBrowser()) return [...(this.memoryMonthProjects.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "projects"));
-      if (!data) return [...(this.memoryMonthProjects.get(uid) || [])];
+      if (!data) {
+        this.saveMonthProjects(INITIAL_MONTH_PROJECTS, uid);
+        return [...INITIAL_MONTH_PROJECTS];
+      }
       return JSON.parse(data) as MonthProject[];
     } catch {
       return [...(this.memoryMonthProjects.get(uid) || [])];
@@ -123,10 +142,16 @@ export class MockAccountingService implements IAccountingService {
 
   private loadFiles(userId?: string): FileItem[] {
     const uid = this.resolveUid(userId);
+    if (!this.memoryFiles.has(uid)) {
+      this.memoryFiles.set(uid, [...INITIAL_FILES]);
+    }
     if (!isBrowser()) return [...(this.memoryFiles.get(uid) || [])];
     try {
       const data = window.localStorage.getItem(getStorageKey(uid, "files"));
-      if (!data) return [...(this.memoryFiles.get(uid) || [])];
+      if (!data) {
+        this.saveFiles(INITIAL_FILES, uid);
+        return [...INITIAL_FILES];
+      }
       return JSON.parse(data) as FileItem[];
     } catch {
       return [...(this.memoryFiles.get(uid) || [])];
@@ -401,6 +426,7 @@ export class MockAccountingService implements IAccountingService {
     }
 
     const sanitizedName = input.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const initialStatus = getInitialExtractionStatus(input.name, input.mimeType);
 
     const newFile: FileItem = {
       id: newId,
@@ -419,6 +445,7 @@ export class MockAccountingService implements IAccountingService {
       uploadedBy: input.uploadedBy || "Lead CPA",
       uploadedAt: now,
       notes: input.notes,
+      extractionStatus: initialStatus,
     };
 
     files.unshift(newFile);
@@ -476,12 +503,103 @@ export class MockAccountingService implements IAccountingService {
     }
   }
 
+  private activeProjectLocks = new Set<string>();
+
+  async extractDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem> {
+    const uid = this.resolveUid(userId);
+    const files = this.loadFiles(uid);
+    const idx = files.findIndex((f) => f.id === fileId);
+    if (idx === -1) {
+      throw new Error(`File ${fileId} not found.`);
+    }
+
+    const file = files[idx];
+    if (!isPdfInvoiceFile(file.name, file.mimeType)) {
+      const skipped: FileItem = { ...file, extractionStatus: "skipped" };
+      files[idx] = skipped;
+      this.saveFiles(files, uid);
+      return skipped;
+    }
+
+    // Mark extracting
+    files[idx] = { ...file, extractionStatus: "extracting" };
+    this.saveFiles(files, uid);
+
+    // Realistic sequential delay (~600ms per PDF)
+    await new Promise((r) => setTimeout(r, 600));
+
+    const canonical = buildMockETIMSExtraction(file);
+    const now = new Date().toISOString();
+    const completedFile: FileItem = {
+      ...files[idx],
+      extractionStatus: "completed",
+      extractionData: canonical,
+      extractedAt: now,
+      extractionError: undefined,
+    };
+
+    files[idx] = completedFile;
+    this.saveFiles(files, uid);
+    return completedFile;
+  }
+
+  async processProjectDocumentExtractions(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<void> {
+    const uid = this.resolveUid(userId);
+    const lockKey = `${uid}:${clientId}:${monthProjectId}`;
+    if (this.activeProjectLocks.has(lockKey)) {
+      return;
+    }
+    this.activeProjectLocks.add(lockKey);
+
+    try {
+      while (true) {
+        const files = this.loadFiles(uid).filter(
+          (f) => f.clientId === clientId && f.monthProjectId === monthProjectId
+        );
+        const nextPending = files.find(
+          (f) =>
+            isPdfInvoiceFile(f.name, f.mimeType) &&
+            (f.extractionStatus === "pending" ||
+              (!f.extractionStatus && f.mimeType === "application/pdf"))
+        );
+
+        if (!nextPending) {
+          break;
+        }
+
+        try {
+          const updated = await this.extractDocument(
+            nextPending.id,
+            clientId,
+            monthProjectId,
+            uid
+          );
+          onFileUpdated?.(updated);
+        } catch (err) {
+          console.error("Mock extraction error:", err);
+        }
+      }
+    } finally {
+      this.activeProjectLocks.delete(lockKey);
+    }
+  }
+
   async resetToSeed(userId?: string): Promise<void> {
     await simulateLatency(10, 30);
     const uid = this.resolveUid(userId);
-    this.saveClients([], uid);
-    this.saveMonthProjects([], uid);
-    this.saveFiles([], uid);
+    this.saveClients([...INITIAL_CLIENTS], uid);
+    this.saveMonthProjects([...INITIAL_MONTH_PROJECTS], uid);
+    this.saveFiles([...INITIAL_FILES], uid);
   }
 }
 

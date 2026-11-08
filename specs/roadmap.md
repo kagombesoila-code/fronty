@@ -107,3 +107,40 @@ This roadmap tracks the evolution of the accounting workspace. Phases 1–5 esta
   * Scope Firestore and Firebase Storage rules under `/users/{userId}/**` so users only read and write their own clients, projects, and documents.
 * [x] **End-to-End Upload, Display & Delete Verification**
   * Verify uploading a file stores the binary at `users/{userId}/projects/{projectId}/docs/{docId}_{fileName}`, writes `name` and `url` to Firestore, and displays the file preview from that URL.
+
+---
+
+## Phase 8: Document Extraction Pipeline & Minimalist Progress Tracking (Completed)
+
+**Goal**: Automatically extract information from PDF invoices via the Kaunty extraction API (`https://kaunty-api-72527471091.us-central1.run.app`) one document at a time in a background loop once files land into a project. All `.pdf` files are treated as invoices; Excel files (`.xlsx`, `.xlsm`, etc.) are prefilled working files and skipped. Persist the structured payload in the exact same Firestore document path, keeping the raw data hidden while displaying a quiet progress indicator (e.g., `1/10 extracted`).
+
+### 8.1 Format-Driven Eligibility & Model Update
+* [x] **Format-Driven Detection (Zero Manual Classification)**
+  * Treat all `.pdf` documents as invoices eligible for extraction.
+  * Treat Excel files (`.xlsx`, `.xlsm`, `.xls`, `.csv`) as prefilled files and mark them `skipped`.
+  * Avoid any manual document classification step, tagging form, or user-facing category prompts.
+* [x] **File Item Model Extension**
+  * Add extraction fields to `FileItem` (`extractionStatus`: `pending` | `extracting` | `completed` | `failed` | `skipped`, `extractionData`, `extractedAt`, `extractionError`).
+
+### 8.2 Extraction Service Client & Sequential Processing Loop
+* [x] **Kaunty Extraction API Integration**
+  * Create extraction client adapter targeting `https://kaunty-api-72527471091.us-central1.run.app`.
+  * Send document one-by-one to the endpoint and parse structured JSON responses.
+* [x] **Sequential Extraction Queue / Loop**
+  * Automatically trigger the processing loop once files land in a project.
+  * Process `.pdf` documents one document at a time.
+  * Immediately mark non-PDF files (e.g. prefilled Excel) as `skipped`.
+  * Track status transitions (`pending` → `extracting` → `completed` | `failed`).
+
+### 8.3 Colocated Firestore Document Persistence
+* [x] **Store Payload in Existing Document Path**
+  * Write extraction output directly to `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}` under `extractionData`.
+  * Update `extractionStatus`, `extractedAt`, and any `extractionError` on the document.
+  * Ensure full compatibility across both Firebase and Mock accounting service adapters.
+
+### 8.4 Minimalist Progress UI & Anti-Slop Display Discipline
+* [x] **Hide Raw Extraction Data from UI**
+  * Strictly avoid rendering complex line-item tables, parsed field forms, or raw JSON in document rows or previews.
+* [x] **Quiet Project Extraction Indicator**
+  * Display a subtle progress cue (e.g., `1/10 extracted`) in the project header or file toolbar based on completed vs. total PDF invoices.
+  * Dynamically update the count as each document extraction completes in the background.

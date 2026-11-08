@@ -53,6 +53,20 @@ export interface IAccountingService {
     userId?: string
   ): Promise<void>;
 
+  // Phase 8 Extraction methods
+  extractDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem>;
+  processProjectDocumentExtractions(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<void>;
+
   // Store reset helper for testing / QA
   resetToSeed(userId?: string): Promise<void>;
 }

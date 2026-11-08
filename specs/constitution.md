@@ -17,6 +17,12 @@ This constitution governs all product, UX, and engineering decisions for the wor
      * **Client View (`/clients/[clientId]`)**: Lists that client's projects. Single primary CTA: **`+ New Project`**. Each project row includes an option to delete the project.
      * **Nested Project View (`/clients/[clientId]/months/[monthId]`)**: Lists that project's documents/files. Single primary CTA: **`+ New Documents`**. Each document row includes an option to delete the file.
      * **File View / Preview**: Opening a file displays a clean preview of that document (Images, PDFs, Excel / Macro-enabled Excel `.xlsm`/`.xlsx`, and Word Docs `.doc`/`.docx`).
+4. **Quiet Document Extraction Progress (Anti-Clutter Principle)**:
+   * PDF files (`.pdf`) represent invoices and undergo automated background extraction.
+   * Other file formats such as Excel (`.xlsx`, `.xlsm`) represent prefilled working workbooks and are not extracted.
+   * No manual document classification tagging or category forms are required—format determines extraction eligibility (`.pdf` = invoice to extract).
+   * **Do not expose raw extracted data fields** (invoice tables, totals, parsed JSON) in the document list or cluttered tables.
+   * Display only a subtle, quiet extraction progress indicator at the project level (e.g., `1/10 extracted`) that keeps the interface calm and unencumbered.
 
 ---
 
@@ -57,13 +63,22 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
      1. **Client Name** (`clientId` + `clientName`)
      2. **Project Time** (e.g., `"October 2026"`, `"2026-10"`, `"Q4 2026"`)
      3. **Project Type** (e.g., `"Monthly Bookkeeping"`, `"Tax Filing"`, `"Payroll"`, `"Audit"`, `"Advisory"`)
-3. **File Entity & Supported Formats**:
+3. **File Entity & Format-Driven Roles**:
    * Files belong directly to a Project (no mandatory multi-tier sub-folder maze required to view or add files).
+   * **Format-Driven Roles (No Manual Classification Required)**:
+     * **PDF Invoices (`.pdf`)**: All `.pdf` files are treated as invoices and are eligible for automatic info extraction.
+     * **Prefilled Excel Files (`.xlsx`, `.xlsm`, `.xls`, `.csv`)**: Formats for prefilled schedules and spreadsheets; excluded from extraction.
+     * Other project files (images, word documents) are stored and previewed normally without extraction.
    * First-class support and preview handling for:
-     * **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
      * **PDF Documents**: `.pdf`
      * **Spreadsheets & Macro-Enabled Excel**: `.xlsx`, `.xlsm`, `.xls`, `.csv`
+     * **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
      * **Word Documents**: `.docx`, `.doc`
+4. **Document Extraction Pipeline & UI Restraint**:
+   * **Automated Sequential Loop**: When documents land into a project, an extraction loop processes `.pdf` invoice files one by one using the extraction API (`https://kaunty-api-72527471091.us-central1.run.app`). Excel and non-PDF files are skipped.
+   * **Colocated Persistence**: The extracted payload is stored directly in the same Firestore document path (`users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`) alongside the document metadata.
+   * **No Raw Data Display**: Extracted data is purposefully hidden from the workspace view to prevent interface bloat.
+   * **Subtle Progress Cue**: Display only a clean, minimal counter (e.g., `1/10 extracted`) in the project header/toolbar so the accountant knows progress without visual noise.
 
 ---
 
@@ -132,16 +147,16 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
 4. Drill-down 2: Open Project (/clients/[clientId]/months/[monthId]) — Single Main CTA: [ + New Documents ]
 +-----------------------------------------------------------------------------------+
 |  <- Acme Logistics LLC                                                            |
-|  Tax Filing · Oct 2026                                       [ + New Documents ]  |
+|  Tax Filing · Oct 2026                 [ 2/3 extracted ]      [ + New Documents ]  |
 |                                                                                   |
 |  -------------------------------------------------------------------------------  |
-|  [XLSM]  Q3_Tax_Macro_Workbook.xlsm          Macro Excel      1.4 MB  [Delete]    |
+|  [XLSM]  PreFilled_Template_2026.xlsx        Macro Excel      1.4 MB  [Delete]    |
 |  -------------------------------------------------------------------------------  |
-|  [PDF]   IRS_Form_1120_Draft.pdf             PDF Document     840 KB  [Delete]    |
+|  [PDF]   Vendor_Invoice_INV-1049.pdf         PDF Document     840 KB  [Delete]    |
 |  -------------------------------------------------------------------------------  |
-|  [DOCX]  Client_Notes_Summary.docx           Word Document    120 KB  [Delete]    |
+|  [PDF]   Client_Billing_092026.pdf           PDF Document     520 KB  [Delete]    |
 |  -------------------------------------------------------------------------------  |
-|  [IMG]   Signed_Authorization_Scan.png       Image            2.1 MB  [Delete]    |
+|  [PDF]   Office_Supplies_Receipt.pdf         PDF Document     210 KB  [Delete]    |
 |  -------------------------------------------------------------------------------  |
 +-----------------------------------------------------------------------------------+
 ```

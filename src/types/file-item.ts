@@ -13,6 +13,52 @@ export type SupportedFileKind =
   | "excel"
   | "doc";
 
+export type ExtractionStatus =
+  | "idle"
+  | "pending"
+  | "extracting"
+  | "completed"
+  | "failed"
+  | "skipped";
+
+export interface ETIMSLineItem {
+  description: string;
+  quantity?: number;
+  unit_price: number;
+  total_amount: number;
+  tax_rate?: string | number | null;
+}
+
+export interface ETIMSTaxItem {
+  tax_rate_label: string;
+  taxable_amount: number;
+  tax_amount: number;
+}
+
+export interface ETIMSInvoiceCanonical {
+  seller_name?: string | null;
+  seller_pin?: string | null;
+  seller_address?: string | null;
+  buyer_name?: string | null;
+  buyer_pin?: string | null;
+  trader_invoice_number?: string | null;
+  cu_serial_number?: string | null;
+  cu_invoice_number?: string | null;
+  qr_url?: string | null;
+  invoice_date?: string | null;
+  invoice_datetime?: string | null;
+  total_gross?: number | null;
+  total_taxable?: number | null;
+  total_tax?: number | null;
+  currency?: string;
+  discount?: number | null;
+  payment_method?: string | null;
+  items?: ETIMSLineItem[];
+  tax_breakdown?: ETIMSTaxItem[];
+  matching_key: string;
+  [key: string]: unknown;
+}
+
 export const ALLOWED_FILE_EXTENSIONS = [
   ".png",
   ".jpg",
@@ -111,6 +157,11 @@ export interface FileItem {
   uploadedBy: string;
   uploadedAt: string;
   notes?: string;
+  // Phase 8 Extraction Lifecycle Fields
+  extractionStatus?: ExtractionStatus;
+  extractionData?: ETIMSInvoiceCanonical | Record<string, unknown>;
+  extractedAt?: string;
+  extractionError?: string;
 }
 
 export interface UploadFileInput {

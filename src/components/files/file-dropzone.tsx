@@ -31,7 +31,7 @@ export function FileDropzone({
   monthProjectId,
   onUploadComplete,
 }: FileDropzoneProps) {
-  const { uploadFile, refreshData } = useAccounting();
+  const { uploadFile, refreshData, processProjectDocumentExtractions } = useAccounting();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
@@ -184,6 +184,9 @@ export function FileDropzone({
         } added`
       );
       onUploadComplete?.(successfullyUploaded);
+
+      // Trigger background extractions for any pending PDF invoices in the project
+      void processProjectDocumentExtractions(clientId, monthProjectId);
 
       // One single app-wide refresh for the whole batch (counters, etc.)
       // instead of blocking every individual file on a full reload.

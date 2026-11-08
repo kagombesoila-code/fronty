@@ -82,6 +82,16 @@ interface AccountingContextValue {
     clientId?: string,
     monthProjectId?: string
   ) => Promise<void>;
+  extractDocument: (
+    fileId: string,
+    clientId: string,
+    monthProjectId: string
+  ) => Promise<FileItem>;
+  processProjectDocumentExtractions: (
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void
+  ) => Promise<void>;
   resetToSeed: () => Promise<void>;
 }
 
@@ -280,6 +290,28 @@ export function AccountingProvider({
     [service, refreshData]
   );
 
+  const extractDocument = useCallback(
+    async (fileId: string, clientId: string, monthProjectId: string) => {
+      return service.extractDocument(fileId, clientId, monthProjectId);
+    },
+    [service]
+  );
+
+  const processProjectDocumentExtractions = useCallback(
+    async (
+      clientId: string,
+      monthProjectId: string,
+      onFileUpdated?: (file: FileItem) => void
+    ) => {
+      return service.processProjectDocumentExtractions(
+        clientId,
+        monthProjectId,
+        onFileUpdated
+      );
+    },
+    [service]
+  );
+
   const resetToSeed = useCallback(async () => {
     setIsLoading(true);
     setActiveClientId(null);
@@ -316,6 +348,8 @@ export function AccountingProvider({
       getFiles,
       uploadFile,
       deleteFile,
+      extractDocument,
+      processProjectDocumentExtractions,
       resetToSeed,
     }),
     [
@@ -343,6 +377,8 @@ export function AccountingProvider({
       getFiles,
       uploadFile,
       deleteFile,
+      extractDocument,
+      processProjectDocumentExtractions,
       resetToSeed,
     ]
   );

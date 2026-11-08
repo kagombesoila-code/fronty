@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -8,6 +8,7 @@ import { FileItem } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { formatFileSize } from "@/lib/format";
 import { getFileKindMetadata } from "@/lib/file-utils";
+import { isPdfInvoiceFile, getProjectExtractionProgress } from "@/lib/utils/file-format";
 import { UploadFilesModal } from "@/components/files/upload-files-modal";
 import { FilePreviewModal } from "@/components/files/file-preview-modal";
 import { DeleteFileModal } from "@/components/files/delete-file-modal";
@@ -24,6 +25,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     isLoading,
     getFiles,
     deleteFile,
+    processProjectDocumentExtractions,
   } = useAccounting();
 
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -48,7 +50,9 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     );
   }, [monthProjects, clientId, monthId]);
 
-  // Load project's files (flat list)
+  const progress = useMemo(() => getProjectExtractionProgress(files), [files]);
+
+  // Load project's files (flat list) and auto-resume pending PDF extractions
   useEffect(() => {
     if (!client || !monthProject) return;
     let isCancelled = false;
@@ -58,6 +62,27 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         if (!isCancelled) {
           setFiles(fetched);
           setFilesLoading(false);
+
+          const hasPending = fetched.some(
+            (f) =>
+              isPdfInvoiceFile(f.name, f.mimeType) &&
+              (f.extractionStatus === "pending" ||
+                (!f.extractionStatus && f.mimeType === "application/pdf"))
+          );
+
+          if (hasPending) {
+            void processProjectDocumentExtractions(
+              client.id,
+              monthProject.id,
+              (updated) => {
+                if (!isCancelled) {
+                  setFiles((prev) =>
+                    prev.map((f) => (f.id === updated.id ? updated : f))
+                  );
+                }
+              }
+            );
+          }
         }
       })
       .catch(() => {
@@ -70,7 +95,25 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return () => {
       isCancelled = true;
     };
-  }, [client, monthProject, getFiles]);
+  }, [client, monthProject, getFiles, processProjectDocumentExtractions]);
+
+  const handleUploadSuccess = useCallback(
+    (uploaded: FileItem[]) => {
+      setFiles((prev) => [...uploaded, ...prev]);
+      if (client && monthProject) {
+        void processProjectDocumentExtractions(
+          client.id,
+          monthProject.id,
+          (updated) => {
+            setFiles((prev) =>
+              prev.map((f) => (f.id === updated.id ? updated : f))
+            );
+          }
+        );
+      }
+    },
+    [client, monthProject, processProjectDocumentExtractions]
+  );
 
   const handleDeleteFile = async (file: FileItem) => {
     try {
@@ -125,10 +168,17 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       </div>
 
       {/* Page Header: Project Type · Project Time + Single Primary CTA */}
-      <div className="flex items-center justify-between pb-8">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
-          {monthProject.projectType} · {monthProject.projectTime}
-        </h1>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-8">
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            {monthProject.projectType} · {monthProject.projectTime}
+          </h1>
+          {progress.totalPdfs > 0 && (
+            <span className="inline-flex items-center rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600 tabular-nums">
+              {progress.completed}/{progress.totalPdfs} extracted
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => setUploadModalOpen(true)}
@@ -208,9 +258,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         onClose={() => setUploadModalOpen(false)}
         clientId={client.id}
         monthProjectId={monthProject.id}
-        onSuccess={(uploaded) => {
-          setFiles((prev) => [...uploaded, ...prev]);
-        }}
+        onSuccess={handleUploadSuccess}
       />
 
       {/* File Preview Modal */}
