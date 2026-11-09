@@ -40,13 +40,15 @@ This repository hosts the **frontend web application** for the accounting worksp
 * **Language**: TypeScript 5+ (Strict mode enabled)
 * **Styling**: Tailwind CSS v4 (`@tailwindcss/postcss`), governed by the High-Fidelity & Anti-Slop Design Constitution (`specs/constitution.md`)
 * **UI & Primitives**:
-  * **Navigation**: Clean top-level tab switcher between **Projects** and **Clients**, plus minimal back-link breadcrumbs when drilling into a Client or Project.
-  * **One Main CTA Per Page**:
+  * **Navigation**: Clean top-level tab switcher between **Projects** and **Clients**, minimal back-link breadcrumbs when drilling into a Client or Project, and a two-tab sub-switcher inside a Project (**`Documents`** | **`Tasks & Issues`**).
+  * **One Main CTA Per Page / Tab**:
     * **Projects Page (`/`)**: `+ New Project`
     * **Clients Page (`/clients`)**: `+ New Client`
     * **Client Detail Page (`/clients/[clientId]`)**: `+ New Project`
-    * **Nested Project Page (`/clients/[clientId]/months/[monthId]`)**: `+ New Documents`
-  * **Lists & Deletion**: Uniform, single-column list rows for Clients, Projects, and Documents, each with a quiet, accessible **Delete** option (with confirmation) to delete any Client, Project, or Document.
+    * **Nested Project Page — `Documents` Tab (`/clients/[clientId]/months/[monthId]`)**: `+ New Documents`
+    * **Nested Project Page — `Tasks & Issues` Tab (`/clients/[clientId]/months/[monthId]`)**: `Run Reconciliation`
+  * **Lists & Deletion**: Uniform, single-column list rows for Clients, Projects, Documents, and Reconciliation Tasks/Issues, with quiet, accessible row actions.
+  * **Spreadsheet Parsing**: `xlsx` (SheetJS) for client/server-side parsing of KRA prepopulated `.xlsx`, `.xlsm`, `.xls`, and `.csv` schedules into canonical VAT records.
   * **Icons**: `lucide-react` for file-type indicators (Images, PDFs, Macro Excel, Docs) and row delete/preview actions.
   * **Notifications**: `sonner` for concise toast feedback ("Client created", "Project created", "Documents added", "Item deleted").
   * **Modals & Previews**: Accessible modal dialogs for `New Client`, `New Project`, `New Documents`, Delete Confirmation, and File Preview.
@@ -67,8 +69,10 @@ users (Collection)
            └── {clientId} (Document)
                 └── projects (Subcollection)
                      └── {projectId} (Document)
-                          └── documents (Subcollection)
-                               └── {docId} (Document: { name, url, storagePath, ... })
+                          ├── documents (Subcollection)
+                          │    └── {docId} (Document: { name, url, storagePath, extractionData, ... })
+                          └── issues (Subcollection)
+                               └── {issueId} (Document: { taskType, severity, direction, title, description, ... })
 ```
 *(Also supports direct client-level document lookup via `users/{userId}/clients/{clientId}/documents/{docId}` or collection group queries across `documents`.)*
 
@@ -246,10 +250,95 @@ users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}
 
 ---
 
-## 6. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
+## 6. VAT Reconciliation Pipeline & `Tasks & Issues` Engine (`src/lib/reconciliation/`)
+
+Once PDF invoices are extracted into `ETIMSInvoiceCanonical` payloads and the KRA prepopulated Excel workbook (`.xlsx`, `.xlsm`, `.xls`, `.csv`) is uploaded to the project, the reconciliation engine executes a 4-Task pipeline and populates the project's **`Tasks & Issues`** tab.
+
+### Step 0: Unified Canonical VAT Schema (`src/types/reconciliation.ts`)
+Both extracted PDF invoices and KRA prepopulated Excel rows are normalized into a single schema (`NormalizedVatRecord`), strictly separated by `direction` (`"sales"` vs. `"purchases"`):
+
+```typescript
+export type VatDirection = "sales" | "purchases";
+export type VatRateCategory = "16%" | "8%" | "0%" | "exempt" | "unknown";
+export type VatDocType = "invoice" | "credit_note";
+
+export interface NormalizedVatRecord {
+  id: string;                        // Source fileId or Excel row ID
+  source: "invoice_pdf" | "kra_excel";
+  sourceFileId: string;
+  sourceFileName: string;
+  direction: VatDirection;           // "sales" | "purchases" (never mixed)
+  counterpartyPin: string;           // Uppercase, trimmed, stripped of spaces/dashes
+  counterpartyName: string;
+  invoiceNo: string;                 // Normalized invoice / CU invoice number (leading zeros normalized)
+  rawInvoiceNo: string;              // Original unnormalized invoice number for display
+  traderInvoiceNo?: string;          // Optional trader invoice number from PDF
+  cuInvoiceNo?: string;              // Optional eTIMS Control Unit invoice number
+  invoiceDate: string;               // ISO YYYY-MM-DD
+  taxableValue: number;              // Negative for credit_note
+  vatRate: VatRateCategory;          // "16%" | "8%" | "0%" | "exempt"
+  vatAmount: number;                 // Negative for credit_note
+  totalAmount: number;               // Negative for credit_note
+  docType: VatDocType;               // "invoice" | "credit_note"
+}
+```
+
+### The 4-Task Reconciliation Pipeline
+1. **Task 1 — Invoice Schema & Rule Validation (`taskType: "validation"`)**:
+   * **PIN Format**: Must match `^[A-Z]\d{9}[A-Z]$` (e.g., `P051234567A`).
+   * **Dates**: Valid calendar date, not in the future, and within the valid filing / claim window for the project period.
+   * **Amounts**: Numeric values; negative values permitted strictly for `credit_note`.
+   * **VAT Rate**: Must resolve to `16%`, `8%`, `0%`, or `exempt`.
+   * **Arithmetic**: `taxableValue × rate ≈ vatAmount` and `taxableValue + vatAmount ≈ totalAmount` within a `±1.00 KES` rounding tolerance.
+   * **Required Fields**: `invoiceNo`, `counterpartyPin`, and eTIMS control unit fields (`cuInvoiceNo`).
+   * **Duplicates**: Flags duplicate `direction + counterpartyPin + invoiceNo` across uploaded invoices.
+   * *Output*: Emits one `ReconciliationIssue` per failed rule without mutating the underlying invoice.
+2. **Task 2 — Field-by-Field Excel vs. Invoice Matching (`taskType: "mismatch"`)**:
+   * Joins `invoice_pdf` and `kra_excel` records on `direction + counterpartyPin + invoiceNo`.
+   * Compares `invoiceDate` (exact match), `taxableValue`, `vatAmount`, and `totalAmount` (`±1.00 KES` tolerance), and `vatRate` category.
+   * Classifies matched pairs as `exact_match` (no issue created) or `match_with_differences` (creates an actionable issue listing which fields differ and the exact KES variance).
+3. **Fallback Probable-Match Pass (`taskType: "probable_match"`)**:
+   * Before declaring unmatched rows missing, compares remaining `left_only` and `right_only` records on `direction + counterpartyPin + invoiceDate + totalAmount (±1.00 KES)`.
+   * Pairs that match are linked and flagged as **"Probable Match (Invoice Number Differs)"** so formatting differences between trader invoice numbers and KRA CU numbers do not cause false missing-record alarms.
+4. **Tasks 3 & 4 — Missing Records on Either Side (`taskType: "missing_in_invoices" | "missing_in_kra"`)**:
+   * **Task 3 (`right_only` — In KRA Prepopulated, Missing Invoice PDF)**: Emits a `missing_in_invoices` issue prompting the accountant to obtain/upload the missing tax invoice.
+   * **Task 4 (`left_only` — In Uploaded Invoices, Missing in KRA Prepopulated)**: Emits a `missing_in_kra` issue alerting the accountant that an uploaded invoice is absent from the KRA eTIMS prepopulated schedule.
+
+### `ReconciliationIssue` Model
+```typescript
+export type ReconciliationTaskType =
+  | "validation"
+  | "mismatch"
+  | "probable_match"
+  | "missing_in_invoices"
+  | "missing_in_kra";
+
+export type IssueStatus = "open" | "resolved" | "ignored";
+
+export interface ReconciliationIssue {
+  id: string;
+  clientId: string;
+  monthProjectId: string;
+  taskType: ReconciliationTaskType;
+  direction: VatDirection;
+  status: IssueStatus;
+  badge: string;                     // e.g., "INVALID", "MISMATCH", "MISSING PDF", "NOT IN KRA", "PROBABLE"
+  title: string;                     // Primary scannable row label (e.g., "INV-1049 · P051234567A")
+  description: string;               // Concise explanation (e.g., "VAT differs by KES 1,200.00 (PDF: 16,000 vs KRA: 14,800)")
+  varianceAmount?: number;           // Optional numeric difference in KES for tabular display
+  invoiceFileId?: string;            // Linked PDF FileItem ID (for instant preview)
+  excelFileId?: string;              // Linked Excel FileItem ID
+  createdAt: string;
+}
+```
+
+---
+
+## 7. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
 
 The existing `IAccountingService` contract continues to power both `MockAccountingService` and `FirebaseAccountingService`:
 * **Clients**: `getClients()`, `getClientById(id)`, `createClient(input)`, `deleteClient(id)`
 * **Projects**: `getMonthProjects(clientId?)` (returns all projects for the **Projects** tab when `clientId` is omitted, or a single client's projects when `clientId` is passed), `getMonthProjectById(id)`, `createMonthProject(input)`, `deleteMonthProject(id)`
 * **Files**: `getFiles(clientId, projectId)` (returns the flat list of files in the project), `uploadFile(input, onProgress?)`, `deleteFile(fileId, clientId?, projectId?)`
 * **Extraction**: `extractDocument(fileId, clientId, projectId)` and batch runner `processProjectDocumentExtractions(clientId, projectId)` to run the sequential loop and update Firestore status.
+* **VAT Reconciliation & Issues**: `getProjectIssues(clientId, projectId)`, `runProjectReconciliation(clientId, projectId)`, and `updateIssueStatus(clientId, projectId, issueId, status)`.

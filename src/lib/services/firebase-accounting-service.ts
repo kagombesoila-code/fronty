@@ -30,9 +30,17 @@ import {
   UploadFileInput,
   FileCategory,
   MonthProjectFileCounts,
+  ReconciliationIssue,
+  IssueStatus,
 } from "@/types";
 import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
 import { extractPdfWithKaunty } from "./kaunty-extraction-client";
+import {
+  mapExtractedPdfToVatRecord,
+  parseKraWorkbookFile,
+  runFullVatReconciliationPipeline,
+  NormalizedVatRecord,
+} from "@/lib/reconciliation";
 import { IAccountingService } from "./accounting-service";
 import { MockAccountingService } from "./mock-accounting-service";
 
@@ -113,6 +121,23 @@ export class FirebaseAccountingService implements IAccountingService {
       "projects",
       projectId,
       "documents"
+    );
+  }
+
+  getUserIssuesRef(
+    userId: string,
+    clientId: string,
+    projectId: string
+  ): CollectionReference<DocumentData> {
+    return collection(
+      db,
+      "users",
+      userId,
+      "clients",
+      clientId,
+      "projects",
+      projectId,
+      "issues"
     );
   }
 
@@ -223,6 +248,14 @@ export class FirebaseAccountingService implements IAccountingService {
           }
           await deleteDoc(fDoc.ref);
         }
+
+        // Query all issues under users/{userId}/clients/{clientId}/projects/{projectId}/issues
+        const issuesRef = this.getUserIssuesRef(uid, id, pDoc.id);
+        const issueSnaps = await getDocs(issuesRef);
+        for (const iDoc of issueSnaps.docs) {
+          await deleteDoc(iDoc.ref);
+        }
+
         await deleteDoc(pDoc.ref);
       }
 
@@ -469,6 +502,13 @@ export class FirebaseAccountingService implements IAccountingService {
             deleteObject(ref(storage, fileData.storagePath)).catch(() => {});
           }
           await deleteDoc(fDoc.ref);
+        }
+
+        // Query issues under users/{userId}/clients/{clientId}/projects/{projectId}/issues
+        const issuesRef = this.getUserIssuesRef(uid, resolvedClientId, id);
+        const issueSnaps = await getDocs(issuesRef);
+        for (const iDoc of issueSnaps.docs) {
+          await deleteDoc(iDoc.ref);
         }
 
         const projectRef = doc(
@@ -855,6 +895,136 @@ export class FirebaseAccountingService implements IAccountingService {
       }
     } finally {
       this.activeProjectLocks.delete(lockKey);
+    }
+  }
+
+  // --- Phase 9 VAT Reconciliation Methods ---
+
+  async getProjectIssues(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]> {
+    const uid = this.resolveUserId(userId);
+    try {
+      const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
+      const snapshot = await getDocs(issuesRef);
+      const issues = snapshot.docs.map((d) => d.data() as ReconciliationIssue);
+      return issues.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    } catch {
+      return this.fallbackService.getProjectIssues(clientId, monthProjectId, uid);
+    }
+  }
+
+  async runProjectReconciliation(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]> {
+    const uid = this.resolveUserId(userId);
+    try {
+      const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
+      const client = await this.getClientById(clientId, uid);
+      const clientName = client?.name;
+
+      const pdfRecords: NormalizedVatRecord[] = [];
+      for (const f of files) {
+        if (f.extractionData) {
+          const rec = mapExtractedPdfToVatRecord(f, clientName);
+          if (rec) pdfRecords.push(rec);
+        }
+      }
+
+      const excelFiles = files.filter((f) =>
+        /\.(xlsx|xlsm|xls|csv)$/i.test(f.name)
+      );
+
+      const kraRecords: NormalizedVatRecord[] = [];
+      for (const f of excelFiles) {
+        let buffer: ArrayBuffer | undefined;
+        if (this.cachedInMemoryFiles.has(f.id)) {
+          const cachedFile = this.cachedInMemoryFiles.get(f.id);
+          buffer = await cachedFile?.arrayBuffer();
+        }
+        const records = await parseKraWorkbookFile(f, buffer);
+        kraRecords.push(...records);
+      }
+
+      const allRecords = [...pdfRecords, ...kraRecords];
+      const newIssues = runFullVatReconciliationPipeline(
+        allRecords,
+        clientId,
+        monthProjectId,
+        uid
+      );
+
+      // Replace existing issues in Firestore
+      const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
+      const existingSnaps = await getDocs(issuesRef);
+      for (const docSnap of existingSnaps.docs) {
+        await deleteDoc(docSnap.ref);
+      }
+
+      for (const issue of newIssues) {
+        const issueDocRef = doc(issuesRef, issue.id);
+        await setDoc(issueDocRef, issue);
+      }
+
+      // Sync fallback service
+      void this.fallbackService
+        .runProjectReconciliation(clientId, monthProjectId, uid)
+        .catch(() => {});
+
+      return newIssues;
+    } catch {
+      return this.fallbackService.runProjectReconciliation(clientId, monthProjectId, uid);
+    }
+  }
+
+  async updateIssueStatus(
+    clientId: string,
+    monthProjectId: string,
+    issueId: string,
+    status: IssueStatus,
+    userId?: string
+  ): Promise<ReconciliationIssue> {
+    const uid = this.resolveUserId(userId);
+    try {
+      const issueRef = doc(
+        db,
+        "users",
+        uid,
+        "clients",
+        clientId,
+        "projects",
+        monthProjectId,
+        "issues",
+        issueId
+      );
+      const now = new Date().toISOString();
+      await updateDoc(issueRef, {
+        status,
+        updatedAt: now,
+      });
+
+      const snap = await getDoc(issueRef);
+      const updated = snap.data() as ReconciliationIssue;
+
+      void this.fallbackService
+        .updateIssueStatus(clientId, monthProjectId, issueId, status, uid)
+        .catch(() => {});
+
+      return updated;
+    } catch {
+      return this.fallbackService.updateIssueStatus(
+        clientId,
+        monthProjectId,
+        issueId,
+        status,
+        uid
+      );
     }
   }
 

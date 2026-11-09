@@ -144,3 +144,49 @@ This roadmap tracks the evolution of the accounting workspace. Phases 1–5 esta
 * [x] **Quiet Project Extraction Indicator**
   * Display a subtle progress cue (e.g., `1/10 extracted`) in the project header or file toolbar based on completed vs. total PDF invoices.
   * Dynamically update the count as each document extraction completes in the background.
+
+---
+
+## Phase 9: Project `Tasks & Issues` Tab & 4-Task VAT Reconciliation Pipeline (Completed)
+
+**Goal**: Introduce a two-tab workspace inside each project (**`Documents`** | **`Tasks & Issues`**) and implement the unified **4-Task VAT Reconciliation Pipeline** that normalizes extracted PDF invoices (`sales` and `purchases`) and KRA prepopulated Excel workbooks (`.xlsx`, `.xlsm`, `.xls`, `.csv`) into a single canonical schema, validates every invoice, performs an outer join with fallback probable matching, and surfaces actionable tasks and issues cleanly.
+
+### 9.1 Step 0: Canonical VAT Normalization & KRA Excel Parser
+* [x] **Unified Canonical Schema (`NormalizedVatRecord`)**
+  * Define a shared schema for both extracted PDF invoices and KRA prepopulated Excel rows:
+    `direction (sales | purchases) | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type (invoice | credit_note)`
+  * Enforce strict separation between `sales` and `purchases` (never mixing directions).
+  * Normalize `counterparty_pin` and `invoice_no` (uppercase, trim, strip spaces/dashes, normalize leading zeros), parse dates into ISO `YYYY-MM-DD`, and represent credit notes with negative amounts.
+* [x] **KRA Prepopulated Excel / Macro Workbook Parser**
+  * Parse uploaded `.xlsx`, `.xlsm`, `.xls`, and `.csv` files into `NormalizedVatRecord[]` (detecting Sales vs. Purchases sheets/sections and mapping KRA eTIMS columns automatically).
+
+### 9.2 Task 1: Per-Invoice Schema & Rule Validation
+* [x] **Automated Rule Checks Before Matching**
+  * **PIN Format**: Verify counterparty PIN matches `^[A-Z]\d{9}[A-Z]$` (e.g., `P051234567A`).
+  * **Date Validity**: Verify `invoice_date` is a valid date, not in the future, and within the valid return period / input VAT claim window.
+  * **Amount & Credit Note Rules**: Ensure amounts are numeric and only negative when `doc_type === "credit_note"`.
+  * **VAT Rate Category**: Validate rate is one of KRA's valid categories (`16%` standard, `8%` fuel, `0%` zero-rated, or `exempt`).
+  * **Arithmetic Check**: Verify `taxable_value × vat_rate ≈ vat_amount` and `taxable_value + vat_amount ≈ total` within `±1.00 KES` rounding tolerance.
+  * **Required Fields & Duplicates**: Check required fields (`invoice_no`, `counterparty_pin`, eTIMS CU number) and flag duplicate `counterparty_pin + invoice_no` combinations.
+  * Emit one validation issue per failed rule without silently altering invoice data.
+
+### 9.3 Task 2, Task 3 & Task 4: Outer-Join Matching & Fallback Resolution
+* [x] **Task 2: Primary Key Join & Field-by-Field Comparison**
+  * Join normalized invoices (`left`) and KRA prepopulated Excel records (`right`) on `direction + counterparty_pin + normalized_invoice_no` (matching against both CU invoice number and trader invoice number).
+  * Compare `invoice_date` (exact), `taxable_value`, `vat_amount`, and `total` (`±1.00 KES` tolerance), and `vat_rate` category.
+  * Classify pairs into `exact_match` or `match_with_differences` (surfacing an issue with the exact differing fields and KES variance).
+* [x] **Fallback Probable-Match Pass (Eliminating False Positives)**
+  * On remaining unmatched rows, run a secondary join on `direction + counterparty_pin + invoice_date + total (±1.00 KES)`.
+  * Flag matched pairs as **`Probable Match (Invoice Number Differs)`** so formatting differences between trader invoice numbers and KRA CU numbers are caught cleanly.
+* [x] **Task 3 & Task 4: Missing Records on Either Side**
+  * **Task 3 (`right_only` — In KRA, Missing Invoice PDF)**: Flag records present in the KRA prepopulated Excel sheet that have no corresponding uploaded PDF invoice.
+  * **Task 4 (`left_only` — In Invoices, Missing in KRA)**: Flag uploaded PDF invoices that do not appear in the KRA prepopulated Excel workbook.
+
+### 9.4 Project Workspace Sub-Tabs (`Documents` | `Tasks & Issues`)
+* [x] **Two-Tab Project Switcher**
+  * Add a clean sub-tab bar inside `/clients/[clientId]/months/[monthId]` to toggle between **`Documents`** and **`Tasks & Issues`** (with a quiet count pill, e.g., `Tasks & Issues (4)`).
+  * Preserve single primary CTA discipline: **`+ New Documents`** when viewing `Documents`, and **`Run Reconciliation`** when viewing `Tasks & Issues`.
+* [x] **Uniform `Tasks & Issues` List & Document Linking**
+  * Render each validation error, field discrepancy, probable match, or missing record as a clean, uniform list row adhering to `specs/constitution.md` (no KPI card bloat).
+  * Allow clicking any issue row to inspect the comparison details, preview the linked PDF invoice in place, or mark the task resolved/ignored.
+  * Persist generated `ReconciliationIssue` items under `users/{userId}/clients/{clientId}/projects/{projectId}/issues/{issueId}` (with full Mock & Firebase parity).

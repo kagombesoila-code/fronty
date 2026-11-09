@@ -15,14 +15,15 @@ This constitution governs all product, UX, and engineering decisions for the wor
      * **Projects Tab (`/`)**: Lists all projects. Single primary CTA: **`+ New Project`**. Each project row includes an option to delete the project.
      * **Clients Tab (`/clients`)**: Lists all clients. Single primary CTA: **`+ New Client`**. Each client row includes an option to delete the client.
      * **Client View (`/clients/[clientId]`)**: Lists that client's projects. Single primary CTA: **`+ New Project`**. Each project row includes an option to delete the project.
-     * **Nested Project View (`/clients/[clientId]/months/[monthId]`)**: Lists that project's documents/files. Single primary CTA: **`+ New Documents`**. Each document row includes an option to delete the file.
+     * **Nested Project View (`/clients/[clientId]/months/[monthId]`)**: Features two clean workspace tabs—**`Documents`** and **`Tasks & Issues`**:
+       * **`Documents` Tab**: Lists that project's documents/files. Single primary CTA: **`+ New Documents`**. Each document row includes an option to delete the file.
+       * **`Tasks & Issues` Tab**: Lists validation findings, field discrepancies, and missing-record issues produced by the VAT reconciliation pipeline between extracted PDF invoices and the KRA prepopulated Excel workbook. Single primary CTA: **`Run Reconciliation`** (alongside automatic evaluation as files finish extracting).
      * **File View / Preview**: Opening a file displays a clean preview of that document (Images, PDFs, Excel / Macro-enabled Excel `.xlsm`/`.xlsx`, and Word Docs `.doc`/`.docx`).
-4. **Quiet Document Extraction Progress (Anti-Clutter Principle)**:
-   * PDF files (`.pdf`) represent invoices and undergo automated background extraction.
-   * Other file formats such as Excel (`.xlsx`, `.xlsm`) represent prefilled working workbooks and are not extracted.
-   * No manual document classification tagging or category forms are required—format determines extraction eligibility (`.pdf` = invoice to extract).
-   * **Do not expose raw extracted data fields** (invoice tables, totals, parsed JSON) in the document list or cluttered tables.
-   * Display only a subtle, quiet extraction progress indicator at the project level (e.g., `1/10 extracted`) that keeps the interface calm and unencumbered.
+4. **Quiet Document Extraction & Actionable Reconciliation (Anti-Clutter Principle)**:
+   * PDF files (`.pdf`) represent sales and purchase invoices and undergo automated background extraction.
+   * Excel files (`.xlsx`, `.xlsm`, `.xls`, `.csv`) represent KRA prepopulated VAT schedules / macro workbooks and are parsed locally/server-side into canonical comparison records rather than sent to the PDF extraction API.
+   * No manual document classification tagging or category forms are required—format determines role (`.pdf` = invoice to extract; `.xlsx`/`.xlsm`/`.csv` = prepopulated KRA workbook to parse and reconcile).
+   * **Do not expose raw extracted JSON dumps** in the `Documents` list. Keep the `Documents` tab calm with a subtle extraction progress indicator (`1/10 extracted`), and surface only **actionable validation errors, discrepancies, and missing-record tasks** inside the dedicated **`Tasks & Issues`** tab.
 
 ---
 
@@ -75,10 +76,20 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
      * **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
      * **Word Documents**: `.docx`, `.doc`
 4. **Document Extraction Pipeline & UI Restraint**:
-   * **Automated Sequential Loop**: When documents land into a project, an extraction loop processes `.pdf` invoice files one by one using the extraction API (`https://kaunty-api-72527471091.us-central1.run.app`). Excel and non-PDF files are skipped.
+   * **Automated Sequential Loop**: When documents land into a project, an extraction loop processes `.pdf` invoice files one by one using the extraction API (`https://kaunty-api-72527471091.us-central1.run.app`). Excel and non-PDF files are skipped by the PDF extractor.
    * **Colocated Persistence**: The extracted payload is stored directly in the same Firestore document path (`users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`) alongside the document metadata.
-   * **No Raw Data Display**: Extracted data is purposefully hidden from the workspace view to prevent interface bloat.
+   * **No Raw Data Display**: Extracted data is purposefully hidden from the `Documents` list view to prevent interface bloat.
    * **Subtle Progress Cue**: Display only a clean, minimal counter (e.g., `1/10 extracted`) in the project header/toolbar so the accountant knows progress without visual noise.
+5. **VAT Reconciliation Pipeline & Project `Tasks & Issues` Tab**:
+   * Inside every project (`/clients/[clientId]/months/[monthId]`), the workspace provides two quiet sub-tabs: **`Documents`** and **`Tasks & Issues`**.
+   * **Unified Normalization Schema (Step 0)**: Both extracted `.pdf` invoices and parsed KRA prepopulated `.xlsx`/`.xlsm`/`.csv` records are normalized into a single canonical VAT record structure—strictly separated by `direction` (`sales` vs. `purchases`, never mixed):
+     `direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type (invoice | credit_note)`
+   * **Four-Task Reconciliation Pipeline**:
+     1. **Task 1 — Invoice Data & Rule Validation**: Checks each extracted invoice for valid KRA PIN format (`^[A-Z]\d{9}[A-Z]$`), valid return-period date, numeric amounts (negative only for credit notes), valid VAT rate category (`16%`, `8%`, `0%`, `exempt`), arithmetic consistency (`taxable × rate ≈ vat` and `taxable + vat ≈ total` within `±1 KES`), required eTIMS fields, and duplicate invoices. Never silently mutates an invoice; flags a discrete issue row per failed rule.
+     2. **Task 2 — Field-by-Field Discrepancy Matching**: Joins normalized invoices and KRA Excel records on `direction + counterparty_pin + normalized_invoice_no` and compares `invoice_date`, `taxable_value`, `vat_amount`, `total` (within `±1 KES`), and `vat_rate`. Pairs with differences generate an actionable discrepancy issue detailing which fields differ and by how much.
+     3. **Task 3 — Missing Invoices (In KRA Excel, Not in Uploaded Invoices)**: Identifies `right_only` records from the outer join (after running a fallback probable-match pass on `direction + counterparty_pin + invoice_date + total ± 1 KES` to catch formatting differences in invoice numbers). Flags missing supporting invoice documents.
+     4. **Task 4 — Unreported in KRA (In Uploaded Invoices, Not in KRA Excel)**: Identifies `left_only` records from the outer join after the fallback pass, flagging uploaded invoices missing from the KRA prepopulated return.
+   * **Uniform List Presentation**: In the `Tasks & Issues` tab, every flagged validation error, field discrepancy, probable match, or missing record is rendered as a clean, uniform list row (never bloated KPI cards) with a clear issue badge, concise description, tabular-numeral variance, and a direct action to preview the source document or mark resolved.
 
 ---
 
@@ -144,19 +155,35 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
 |  -------------------------------------------------------------------------------  |
 +-----------------------------------------------------------------------------------+
 
-4. Drill-down 2: Open Project (/clients/[clientId]/months/[monthId]) — Single Main CTA: [ + New Documents ]
+4a. Drill-down 2: Open Project — Documents Tab (/clients/[clientId]/months/[monthId])
 +-----------------------------------------------------------------------------------+
 |  <- Acme Logistics LLC                                                            |
-|  Tax Filing · Oct 2026                 [ 2/3 extracted ]      [ + New Documents ]  |
+|  Tax Filing · Oct 2026                 [ 2/3 extracted ]      [ + New Documents ] |
 |                                                                                   |
+|  [ Documents (4) ]   [ Tasks & Issues (3) ]                                       |
 |  -------------------------------------------------------------------------------  |
-|  [XLSM]  PreFilled_Template_2026.xlsx        Macro Excel      1.4 MB  [Delete]    |
+|  [XLSM]  KRA_Prepopulated_Oct2026.xlsm        Macro Excel      1.4 MB  [Delete]   |
 |  -------------------------------------------------------------------------------  |
-|  [PDF]   Vendor_Invoice_INV-1049.pdf         PDF Document     840 KB  [Delete]    |
+|  [PDF]   Vendor_Invoice_INV-1049.pdf          PDF Document     840 KB  [Delete]   |
 |  -------------------------------------------------------------------------------  |
-|  [PDF]   Client_Billing_092026.pdf           PDF Document     520 KB  [Delete]    |
+|  [PDF]   Client_Billing_092026.pdf            PDF Document     520 KB  [Delete]   |
 |  -------------------------------------------------------------------------------  |
-|  [PDF]   Office_Supplies_Receipt.pdf         PDF Document     210 KB  [Delete]    |
+|  [PDF]   Office_Supplies_Receipt.pdf          PDF Document     210 KB  [Delete]   |
+|  -------------------------------------------------------------------------------  |
++-----------------------------------------------------------------------------------+
+
+4b. Drill-down 2: Open Project — Tasks & Issues Tab (/clients/[clientId]/months/[monthId])
++-----------------------------------------------------------------------------------+
+|  <- Acme Logistics LLC                                                            |
+|  Tax Filing · Oct 2026                 [ 2/3 extracted ]   [ Run Reconciliation ] |
+|                                                                                   |
+|  [ Documents (4) ]   [ Tasks & Issues (3) ]                                       |
+|  -------------------------------------------------------------------------------  |
+|  [MISMATCH]  INV-1049 · P051234567A          VAT differs by KES 1,200   [View] -> |
+|  -------------------------------------------------------------------------------  |
+|  [MISSING]   CU-01109921 · P059876543B       In KRA, missing PDF        [Open] -> |
+|  -------------------------------------------------------------------------------  |
+|  [INVALID]   Office_Supplies_Receipt.pdf     Invalid buyer PIN format   [View] -> |
 |  -------------------------------------------------------------------------------  |
 +-----------------------------------------------------------------------------------+
 ```

@@ -6,9 +6,9 @@ export const SAMPLE_EXTRACTION_DATA_1: ETIMSInvoiceCanonical = {
   seller_address: "Enterprise Rd, Industrial Area, Nairobi",
   buyer_name: "Acme Logistics LLC",
   buyer_pin: "P059998881A",
-  trader_invoice_number: "INV-2026-1049",
+  trader_invoice_number: "INV-1049",
   cu_serial_number: "KRAMW01202688412",
-  cu_invoice_number: "0110498821",
+  cu_invoice_number: null,
   qr_url: "https://itax.kra.go.ke/KRA-Portal/invoiceVerification?cu=0110498821",
   invoice_date: "2026-10-14",
   invoice_datetime: "2026-10-14T09:30:00+03:00",
@@ -34,7 +34,96 @@ export const SAMPLE_EXTRACTION_DATA_1: ETIMSInvoiceCanonical = {
       tax_amount: 16000,
     },
   ],
-  matching_key: "P051234567Z:0110498821:2026-10-14",
+  matching_key: "P051234567Z:INV-1049:2026-10-14",
+};
+
+export const SAMPLE_EXTRACTION_DATA_2: ETIMSInvoiceCanonical = {
+  seller_name: "Safari Telecom Ltd",
+  seller_pin: "P051122334K",
+  seller_address: "Waiyaki Way, Westlands, Nairobi",
+  buyer_name: "Acme Logistics LLC",
+  buyer_pin: "P059998881A",
+  trader_invoice_number: "INV-8821",
+  cu_invoice_number: "0118821004",
+  invoice_date: "2026-10-18",
+  total_gross: 116000,
+  total_taxable: 100000,
+  total_tax: 16000,
+  currency: "KES",
+  items: [
+    {
+      description: "Enterprise Dedicated Fiber Line",
+      unit_price: 100000,
+      total_amount: 116000,
+      tax_rate: "16%",
+    },
+  ],
+  tax_breakdown: [
+    {
+      tax_rate_label: "16%",
+      taxable_amount: 100000,
+      tax_amount: 16000,
+    },
+  ],
+  matching_key: "P051122334K:INV-8821:2026-10-18",
+};
+
+export const SAMPLE_EXTRACTION_DATA_3: ETIMSInvoiceCanonical = {
+  seller_name: "Downtown Office Supplies",
+  seller_pin: "P0512345", // Invalid PIN format (8 chars instead of 11)
+  buyer_name: "Acme Logistics LLC",
+  buyer_pin: "P059998881A",
+  trader_invoice_number: "INV-2041",
+  invoice_date: "2026-10-20",
+  total_gross: 114500,
+  total_taxable: 100000,
+  total_tax: 14500, // Arithmetic mismatch: 100k * 16% = 16k, diff is 1,500
+  currency: "KES",
+  items: [
+    {
+      description: "Paper & Stationery Bulk Order",
+      unit_price: 100000,
+      total_amount: 114500,
+      tax_rate: "16%",
+    },
+  ],
+  tax_breakdown: [
+    {
+      tax_rate_label: "16%",
+      taxable_amount: 100000,
+      tax_amount: 14500,
+    },
+  ],
+  matching_key: "P0512345:INV-2041:2026-10-20",
+};
+
+export const SAMPLE_EXTRACTION_DATA_4: ETIMSInvoiceCanonical = {
+  seller_name: "Apex Advisory & Consulting Ltd",
+  seller_pin: "P058899001B",
+  buyer_name: "Acme Logistics LLC",
+  buyer_pin: "P059998881A",
+  trader_invoice_number: "INV-7734",
+  invoice_date: "2026-10-22",
+  total_gross: 87000,
+  total_taxable: 75000,
+  total_tax: 12000,
+  currency: "KES",
+  items: [
+    {
+      description: "Quarterly Systems Audit",
+      unit_price: 75000,
+      total_amount: 87000,
+      tax_rate: "16%",
+    },
+  ],
+  tax_breakdown: [
+    {
+      tax_rate_label: "16%",
+      taxable_amount: 75000,
+      tax_amount: 12000,
+    },
+  ],
+  matching_key: "P058899001B:INV-7734:2026-10-22",
 };
 
 export const INITIAL_CLIENTS: Client[] = [
@@ -163,6 +252,57 @@ export const INITIAL_FILES: FileItem[] = [
     extractionStatus: "completed",
     extractedAt: "2026-11-03T11:30:04.000Z",
     extractionData: SAMPLE_EXTRACTION_DATA_1,
+  },
+  {
+    id: "file-seed-pdf-mismatch",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Safari_Telecom_INV-8821.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Safari_Telecom_INV-8821.pdf",
+    category: "invoices",
+    sizeBytes: 740120,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:35:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:35:04.000Z",
+    extractionData: SAMPLE_EXTRACTION_DATA_2,
+  },
+  {
+    id: "file-seed-pdf-invalid",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Office_Supplies_Receipt.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Office_Supplies_Receipt.pdf",
+    category: "receipts",
+    sizeBytes: 310500,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:40:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:40:04.000Z",
+    extractionData: SAMPLE_EXTRACTION_DATA_3,
+  },
+  {
+    id: "file-seed-pdf-missing-kra",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Consulting_Services_INV-7734.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Consulting_Services_INV-7734.pdf",
+    category: "invoices",
+    sizeBytes: 450800,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:45:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:45:04.000Z",
+    extractionData: SAMPLE_EXTRACTION_DATA_4,
   },
   {
     id: "file-seed-pdf-pending",

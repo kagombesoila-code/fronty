@@ -10,9 +10,17 @@ import {
   UploadFileInput,
   FileCategory,
   MonthProjectFileCounts,
+  ReconciliationIssue,
+  IssueStatus,
 } from "@/types";
 import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
 import { buildMockETIMSExtraction } from "./kaunty-extraction-client";
+import {
+  mapExtractedPdfToVatRecord,
+  parseKraWorkbookFile,
+  runFullVatReconciliationPipeline,
+  NormalizedVatRecord,
+} from "@/lib/reconciliation";
 import {
   INITIAL_CLIENTS,
   INITIAL_MONTH_PROJECTS,
@@ -29,7 +37,10 @@ function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
 
-function getStorageKey(userId: string, entity: "clients" | "projects" | "files"): string {
+function getStorageKey(
+  userId: string,
+  entity: "clients" | "projects" | "files" | "issues"
+): string {
   return `ledgerflow_u_${userId}_${entity}_v3`;
 }
 
@@ -38,6 +49,7 @@ export class MockAccountingService implements IAccountingService {
   private memoryClients = new Map<string, Client[]>();
   private memoryMonthProjects = new Map<string, MonthProject[]>();
   private memoryFiles = new Map<string, FileItem[]>();
+  private memoryIssues = new Map<string, ReconciliationIssue[]>();
 
   constructor() {
     this.ensureInitialized();
@@ -169,6 +181,35 @@ export class MockAccountingService implements IAccountingService {
     }
   }
 
+  private loadIssues(userId?: string): ReconciliationIssue[] {
+    const uid = this.resolveUid(userId);
+    if (!this.memoryIssues.has(uid)) {
+      this.memoryIssues.set(uid, []);
+    }
+    if (!isBrowser()) return [...(this.memoryIssues.get(uid) || [])];
+    try {
+      const data = window.localStorage.getItem(getStorageKey(uid, "issues"));
+      if (!data) {
+        this.saveIssues([], uid);
+        return [];
+      }
+      return JSON.parse(data) as ReconciliationIssue[];
+    } catch {
+      return [...(this.memoryIssues.get(uid) || [])];
+    }
+  }
+
+  private saveIssues(issues: ReconciliationIssue[], userId?: string): void {
+    const uid = this.resolveUid(userId);
+    this.memoryIssues.set(uid, issues);
+    if (!isBrowser()) return;
+    try {
+      window.localStorage.setItem(getStorageKey(uid, "issues"), JSON.stringify(issues));
+    } catch {
+      // Silently fall back to in-memory
+    }
+  }
+
   // --- Client Methods ---
 
   async getClients(userId?: string): Promise<Client[]> {
@@ -247,6 +288,12 @@ export class MockAccountingService implements IAccountingService {
       (f) => f.clientId !== id && !projectIdsToDelete.has(f.monthProjectId)
     );
     this.saveFiles(remainingFiles, uid);
+
+    // 4. Cascade delete issues
+    const remainingIssues = this.loadIssues(uid).filter(
+      (i) => i.clientId !== id && !projectIdsToDelete.has(i.monthProjectId)
+    );
+    this.saveIssues(remainingIssues, uid);
   }
 
   // --- Month Project Methods ---
@@ -378,6 +425,10 @@ export class MockAccountingService implements IAccountingService {
     // Cascade delete files belonging to this project
     const remainingFiles = this.loadFiles(uid).filter((f) => f.monthProjectId !== id);
     this.saveFiles(remainingFiles, uid);
+
+    // Cascade delete issues belonging to this project
+    const remainingIssues = this.loadIssues(uid).filter((i) => i.monthProjectId !== id);
+    this.saveIssues(remainingIssues, uid);
   }
 
   // --- File Methods ---
@@ -594,12 +645,105 @@ export class MockAccountingService implements IAccountingService {
     }
   }
 
+  // --- Phase 9 VAT Reconciliation Methods ---
+
+  async getProjectIssues(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]> {
+    await simulateLatency();
+    const uid = this.resolveUid(userId);
+    const issues = this.loadIssues(uid).filter(
+      (i) => i.clientId === clientId && i.monthProjectId === monthProjectId
+    );
+    return issues;
+  }
+
+  async runProjectReconciliation(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]> {
+    await simulateLatency(100, 250);
+    const uid = this.resolveUid(userId);
+    const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
+    const client = await this.getClientById(clientId, uid);
+    const clientName = client?.name;
+
+    const pdfRecords: NormalizedVatRecord[] = [];
+    for (const f of files) {
+      if (f.extractionData) {
+        const rec = mapExtractedPdfToVatRecord(f, clientName);
+        if (rec) pdfRecords.push(rec);
+      }
+    }
+
+    const excelFiles = files.filter((f) =>
+      /\.(xlsx|xlsm|xls|csv)$/i.test(f.name)
+    );
+
+    const kraRecords: NormalizedVatRecord[] = [];
+    for (const f of excelFiles) {
+      const records = await parseKraWorkbookFile(f);
+      kraRecords.push(...records);
+    }
+
+    const allRecords = [...pdfRecords, ...kraRecords];
+    const newIssues = runFullVatReconciliationPipeline(
+      allRecords,
+      clientId,
+      monthProjectId,
+      uid
+    );
+
+    // Save issues to mock store (replacing previous issues for this project)
+    const existing = this.loadIssues(uid).filter(
+      (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
+    );
+    const updated = [...newIssues, ...existing];
+    this.saveIssues(updated, uid);
+
+    return newIssues;
+  }
+
+  async updateIssueStatus(
+    clientId: string,
+    monthProjectId: string,
+    issueId: string,
+    status: IssueStatus,
+    userId?: string
+  ): Promise<ReconciliationIssue> {
+    await simulateLatency(30, 80);
+    const uid = this.resolveUid(userId);
+    const issues = this.loadIssues(uid);
+    const idx = issues.findIndex(
+      (i) =>
+        i.id === issueId &&
+        i.clientId === clientId &&
+        i.monthProjectId === monthProjectId
+    );
+    if (idx === -1) {
+      throw new Error(`Issue ${issueId} not found.`);
+    }
+
+    const updated: ReconciliationIssue = {
+      ...issues[idx],
+      status,
+      updatedAt: new Date().toISOString(),
+    };
+    issues[idx] = updated;
+    this.saveIssues(issues, uid);
+    return updated;
+  }
+
   async resetToSeed(userId?: string): Promise<void> {
     await simulateLatency(10, 30);
     const uid = this.resolveUid(userId);
     this.saveClients([...INITIAL_CLIENTS], uid);
     this.saveMonthProjects([...INITIAL_MONTH_PROJECTS], uid);
     this.saveFiles([...INITIAL_FILES], uid);
+    this.saveIssues([], uid);
   }
 }
 

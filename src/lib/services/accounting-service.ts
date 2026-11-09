@@ -9,6 +9,8 @@ import {
   FileItem,
   UploadFileInput,
   FileCategory,
+  ReconciliationIssue,
+  IssueStatus,
 } from "@/types";
 
 export interface IAccountingService {
@@ -66,6 +68,25 @@ export interface IAccountingService {
     onFileUpdated?: (file: FileItem) => void,
     userId?: string
   ): Promise<void>;
+
+  // Phase 9 VAT Reconciliation methods
+  getProjectIssues(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]>;
+  runProjectReconciliation(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<ReconciliationIssue[]>;
+  updateIssueStatus(
+    clientId: string,
+    monthProjectId: string,
+    issueId: string,
+    status: IssueStatus,
+    userId?: string
+  ): Promise<ReconciliationIssue>;
 
   // Store reset helper for testing / QA
   resetToSeed(userId?: string): Promise<void>;

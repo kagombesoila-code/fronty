@@ -28,6 +28,8 @@ import {
   FileItem,
   UploadFileInput,
   FileCategory,
+  ReconciliationIssue,
+  IssueStatus,
 } from "@/types";
 import { IAccountingService } from "@/lib/services/accounting-service";
 import { defaultAccountingService } from "@/lib/services/mock-accounting-service";
@@ -92,6 +94,20 @@ interface AccountingContextValue {
     monthProjectId: string,
     onFileUpdated?: (file: FileItem) => void
   ) => Promise<void>;
+  getProjectIssues: (
+    clientId: string,
+    monthProjectId: string
+  ) => Promise<ReconciliationIssue[]>;
+  runProjectReconciliation: (
+    clientId: string,
+    monthProjectId: string
+  ) => Promise<ReconciliationIssue[]>;
+  updateIssueStatus: (
+    clientId: string,
+    monthProjectId: string,
+    issueId: string,
+    status: IssueStatus
+  ) => Promise<ReconciliationIssue>;
   resetToSeed: () => Promise<void>;
 }
 
@@ -319,6 +335,35 @@ export function AccountingProvider({
     [service]
   );
 
+  const getProjectIssues = useCallback(
+    async (clientId: string, monthProjectId: string): Promise<ReconciliationIssue[]> => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.getProjectIssues(clientId, monthProjectId, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
+  const runProjectReconciliation = useCallback(
+    async (clientId: string, monthProjectId: string): Promise<ReconciliationIssue[]> => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.runProjectReconciliation(clientId, monthProjectId, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
+  const updateIssueStatus = useCallback(
+    async (
+      clientId: string,
+      monthProjectId: string,
+      issueId: string,
+      status: IssueStatus
+    ): Promise<ReconciliationIssue> => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.updateIssueStatus(clientId, monthProjectId, issueId, status, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
   const resetToSeed = useCallback(async () => {
     setIsLoading(true);
     setActiveClientId(null);
@@ -357,6 +402,9 @@ export function AccountingProvider({
       deleteFile,
       extractDocument,
       processProjectDocumentExtractions,
+      getProjectIssues,
+      runProjectReconciliation,
+      updateIssueStatus,
       resetToSeed,
     }),
     [
@@ -386,6 +434,9 @@ export function AccountingProvider({
       deleteFile,
       extractDocument,
       processProjectDocumentExtractions,
+      getProjectIssues,
+      runProjectReconciliation,
+      updateIssueStatus,
       resetToSeed,
     ]
   );

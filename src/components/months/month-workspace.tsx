@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { FileItem } from "@/types";
+import { FileItem, ReconciliationIssue } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { formatFileSize } from "@/lib/format";
 import { getFileKindMetadata } from "@/lib/file-utils";
@@ -12,6 +12,7 @@ import { isPdfInvoiceFile, getProjectExtractionProgress } from "@/lib/utils/file
 import { UploadFilesModal } from "@/components/files/upload-files-modal";
 import { FilePreviewModal } from "@/components/files/file-preview-modal";
 import { DeleteFileModal } from "@/components/files/delete-file-modal";
+import { ProjectTasksIssuesList } from "@/components/files/project-tasks-issues-list";
 
 interface MonthWorkspaceProps {
   clientId: string;
@@ -26,10 +27,16 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     getFiles,
     deleteFile,
     processProjectDocumentExtractions,
+    getProjectIssues,
+    runProjectReconciliation,
+    updateIssueStatus,
   } = useAccounting();
 
+  const [activeTab, setActiveTab] = useState<"documents" | "tasks_issues">("documents");
   const [files, setFiles] = useState<FileItem[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
+  const [issues, setIssues] = useState<ReconciliationIssue[]>([]);
+  const [isReconciling, setIsReconciling] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [selectedFileForPreview, setSelectedFileForPreview] = useState<FileItem | null>(null);
   const [fileToDelete, setFileToDelete] = useState<FileItem | null>(null);
@@ -51,6 +58,10 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
   }, [monthProjects, clientId, monthId]);
 
   const progress = useMemo(() => getProjectExtractionProgress(files), [files]);
+  const openIssuesCount = useMemo(
+    () => issues.filter((i) => i.status === "open").length,
+    [issues]
+  );
 
   // Load project's files (flat list) and auto-resume pending PDF extractions
   useEffect(() => {
@@ -97,6 +108,24 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     };
   }, [client, monthProject, getFiles, processProjectDocumentExtractions]);
 
+  // Load project issues
+  useEffect(() => {
+    if (!client || !monthProject) return;
+    let isCancelled = false;
+
+    getProjectIssues(client.id, monthProject.id)
+      .then((fetched) => {
+        if (!isCancelled) {
+          setIssues(fetched);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [client, monthProject, getProjectIssues]);
+
   const handleUploadSuccess = useCallback(
     (uploaded: FileItem[]) => {
       setFiles((prev) => [...uploaded, ...prev]);
@@ -125,6 +154,75 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       setFileToDelete(null);
     } catch {
       toast.error("Failed to delete document.");
+    }
+  };
+
+  const handleRunReconciliation = async () => {
+    if (!client || !monthProject) return;
+    try {
+      setIsReconciling(true);
+      const newIssues = await runProjectReconciliation(
+        client.id,
+        monthProject.id
+      );
+      setIssues(newIssues);
+      const count = newIssues.length;
+      toast.success("Reconciliation complete", {
+        description: `${count} issue${
+          count === 1 ? "" : "s"
+        } raised across sales and purchases.`,
+      });
+    } catch {
+      toast.error("Failed to run reconciliation pipeline.");
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
+  const handleResolveToggle = async (issue: ReconciliationIssue) => {
+    if (!client || !monthProject) return;
+    const nextStatus = issue.status === "resolved" ? "open" : "resolved";
+    try {
+      const updated = await updateIssueStatus(
+        client.id,
+        monthProject.id,
+        issue.id,
+        nextStatus
+      );
+      setIssues((prev) =>
+        prev.map((i) => (i.id === updated.id ? updated : i))
+      );
+      toast.success(
+        nextStatus === "resolved" ? "Issue resolved" : "Issue reopened",
+        {
+          description: updated.title,
+        }
+      );
+    } catch {
+      toast.error("Failed to update issue status.");
+    }
+  };
+
+  const handlePreviewIssuePdf = (fileId: string) => {
+    const found = files.find((f) => f.id === fileId);
+    if (found) {
+      setSelectedFileForPreview(found);
+    } else {
+      const targetIssue = issues.find((i) => i.invoiceFileId === fileId);
+      const fallbackFile: FileItem = {
+        id: fileId,
+        clientId: client!.id,
+        monthProjectId: monthProject!.id,
+        name: targetIssue?.invoiceFileName || "Invoice.pdf",
+        category: "invoices",
+        sizeBytes: 0,
+        mimeType: "application/pdf",
+        storagePath: "",
+        downloadUrl: "#",
+        uploadedBy: "Lead CPA",
+        uploadedAt: targetIssue?.createdAt || new Date().toISOString(),
+      };
+      setSelectedFileForPreview(fallbackFile);
     }
   };
 
@@ -168,7 +266,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       </div>
 
       {/* Page Header: Project Type · Project Time + Single Primary CTA */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-6">
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
             {monthProject.projectType} · {monthProject.projectTime}
@@ -179,77 +277,144 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setUploadModalOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Documents</span>
-        </button>
-      </div>
 
-      {/* Documents Flat List */}
-      {files.length === 0 ? (
-        <div className="rounded border border-zinc-200 bg-white p-12 text-center">
-          <p className="text-sm font-medium text-zinc-900">No documents yet</p>
-          <p className="mt-1 text-sm text-zinc-500">
-            Add images, PDFs, Macro Excel sheets, or Word docs to this project.
-          </p>
+        {/* Single Primary CTA Rule: + New Documents on Documents tab, Run Reconciliation on Tasks & Issues */}
+        {activeTab === "documents" ? (
           <button
             type="button"
             onClick={() => setUploadModalOpen(true)}
-            className="mt-4 inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+            className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add Documents
+            <Plus className="h-4 w-4" />
+            <span>New Documents</span>
           </button>
-        </div>
+        ) : (
+          <button
+            type="button"
+            disabled={isReconciling}
+            onClick={handleRunReconciliation}
+            className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-60"
+          >
+            {isReconciling ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="h-4 w-4" />
+            )}
+            <span>{isReconciling ? "Reconciling..." : "Run Reconciliation"}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Project Sub-Tabs: Documents vs. Tasks & Issues */}
+      <div className="mb-6 flex items-center border-b border-zinc-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab("documents")}
+          className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+            activeTab === "documents"
+              ? "border-zinc-900 text-zinc-900"
+              : "border-transparent text-zinc-500 hover:text-zinc-700"
+          }`}
+        >
+          <span>Documents</span>
+          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs tabular-nums text-zinc-600">
+            {files.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("tasks_issues")}
+          className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+            activeTab === "tasks_issues"
+              ? "border-zinc-900 text-zinc-900"
+              : "border-transparent text-zinc-500 hover:text-zinc-700"
+          }`}
+        >
+          <span>Tasks &amp; Issues</span>
+          {openIssuesCount > 0 ? (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-800">
+              {openIssuesCount}
+            </span>
+          ) : (
+            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs tabular-nums text-zinc-600">
+              {issues.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Active Tab Content */}
+      {activeTab === "documents" ? (
+        files.length === 0 ? (
+          <div className="rounded border border-zinc-200 bg-white p-12 text-center">
+            <p className="text-sm font-medium text-zinc-900">No documents yet</p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Add images, PDFs, Macro Excel sheets, or Word docs to this project.
+            </p>
+            <button
+              type="button"
+              onClick={() => setUploadModalOpen(true)}
+              className="mt-4 inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Documents
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-200 rounded border border-zinc-200 bg-white">
+            {files.map((file) => {
+              const kindMeta = getFileKindMetadata(file.name, file.mimeType);
+
+              return (
+                <div
+                  key={file.id}
+                  onClick={() => setSelectedFileForPreview(file)}
+                  className="group flex cursor-pointer items-center justify-between px-5 py-4 transition-colors hover:bg-zinc-50"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-semibold text-zinc-700">
+                      {kindMeta.badge}
+                    </span>
+                    <span className="truncate text-sm font-medium text-zinc-900">
+                      {file.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-6">
+                    <span className="hidden text-xs text-zinc-500 sm:inline-block">
+                      {kindMeta.label}
+                    </span>
+
+                    <span className="text-xs tabular-nums text-zinc-400">
+                      {formatFileSize(file.sizeBytes)}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFileToDelete(file);
+                      }}
+                      className="text-xs text-zinc-400 opacity-0 transition-all hover:text-rose-600 group-hover:opacity-100"
+                      title="Delete document"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : (
-        <div className="divide-y divide-zinc-200 rounded border border-zinc-200 bg-white">
-          {files.map((file) => {
-            const kindMeta = getFileKindMetadata(file.name, file.mimeType);
-
-            return (
-              <div
-                key={file.id}
-                onClick={() => setSelectedFileForPreview(file)}
-                className="group flex cursor-pointer items-center justify-between px-5 py-4 transition-colors hover:bg-zinc-50"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <span className="inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-semibold text-zinc-700">
-                    {kindMeta.badge}
-                  </span>
-                  <span className="truncate text-sm font-medium text-zinc-900">
-                    {file.name}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-6">
-                  <span className="hidden text-xs text-zinc-500 sm:inline-block">
-                    {kindMeta.label}
-                  </span>
-
-                  <span className="text-xs tabular-nums text-zinc-400">
-                    {formatFileSize(file.sizeBytes)}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setFileToDelete(file);
-                    }}
-                    className="text-xs text-zinc-400 opacity-0 transition-all hover:text-rose-600 group-hover:opacity-100"
-                    title="Delete document"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <ProjectTasksIssuesList
+          issues={issues}
+          isLoading={isReconciling}
+          onResolveToggle={handleResolveToggle}
+          onPreviewPdf={handlePreviewIssuePdf}
+          onRunReconciliation={handleRunReconciliation}
+        />
       )}
 
       {/* Upload Documents Modal */}

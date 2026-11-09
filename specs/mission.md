@@ -38,10 +38,13 @@ Each screen features **strictly one primary Call-To-Action (CTA)** and provides 
 ```text
 Clients Tab (List of Clients | Main CTA: "+ New Client" | Delete any client)
   └── Open a Client → List of Projects for that Client (Main CTA: "+ New Project" | Delete any project)
-        └── Open a Project → List of Documents/Files (Main CTA: "+ New Documents" | Delete any document)
-              └── Open a File → Direct Preview of the File
+        └── Open a Project → Two Project Sub-Tabs:
+              ├── [ Documents ] Tab → List of Documents/Files (Main CTA: "+ New Documents" | Delete any document)
+              │     └── Open a File → Direct Preview of the File
+              └── [ Tasks & Issues ] Tab → Actionable VAT Reconciliation & Validation Issues (Main CTA: "Run Reconciliation")
+                    └── Click an Issue → Inspect Discrepancy Details / Preview Linked Invoice
 ```
-*(Opening a project directly from the **Projects Tab** navigates to the exact same Nested Project view with the **`+ New Documents`** main CTA.)*
+*(Opening a project directly from the **Projects Tab** navigates to the exact same Nested Project view with the **`Documents`** and **`Tasks & Issues`** sub-tabs.)*
 
 ---
 
@@ -81,12 +84,22 @@ Clients Tab (List of Clients | Main CTA: "+ New Client" | Delete any client)
      * **Word Documents (Docs)**: `.docx`, `.doc`
    * Clicking any document opens a dedicated **File Preview** right in the workspace using its stored Firebase Storage `url`.
 
+4. **Task & Issue (`ReconciliationIssue` — Project `Tasks & Issues` Tab)**:
+   * Once PDF invoices are extracted and the KRA prepopulated Excel workbook (`.xlsx`, `.xlsm`, `.xls`, `.csv`) is uploaded to a project, a **4-Task VAT Reconciliation Pipeline** normalizes both sides into a unified schema (`direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type`)—strictly separating **Sales** and **Purchases**.
+   * **Four Core Tasks**:
+     1. **Invoice Data & Rule Validation**: Checks KRA PIN format (`^[A-Z]\d{9}[A-Z]$`), valid dates within the filing period, numeric amounts (negative only for credit notes), valid VAT rates (`16%`, `8%`, `0%`, `exempt`), arithmetic accuracy (`taxable × rate ≈ vat` and `taxable + vat ≈ total` within `±1 KES`), required eTIMS fields, and duplicate invoices. Flags an issue per failed rule without silently mutating invoice figures.
+     2. **Excel-to-Invoice Field Matching**: Joins records on `direction + counterparty_pin + normalized_invoice_no` and checks for exact date match, `±1 KES` tolerance on taxable/VAT/total amounts, and matching VAT rate categories. Surfaces field-level discrepancy tasks when values differ.
+     3. **Missing Invoices (In KRA Prepopulated, Not in Uploaded Invoices)**: Identifies `right_only` records from the outer join (after a fallback probable-match pass on `PIN + date + total ± 1 KES` to catch invoice number format differences).
+     4. **Missing in KRA (In Uploaded Invoices, Not in KRA Prepopulated)**: Identifies `left_only` records from the outer join after the fallback pass, alerting the accountant to invoices not reflected in the KRA prepopulated sheet.
+   * Presented in the project's **`Tasks & Issues`** tab as a clean, uniform list of actionable items that link directly back to the source invoice preview or KRA Excel row.
+
 ---
 
 ## 5. Success Criteria & Guiding Principles
 
-* **Simplicity First**: Every screen has one clear purpose—a list of clients, a list of projects, a list of files, or a file preview.
+* **Simplicity First**: Every screen has one clear purpose—a list of clients, a list of projects, a project workspace with **`Documents`** and **`Tasks & Issues`** tabs, or a file preview.
 * **No Aggregate Bloat**: No aggregate file breakdowns, no aggregate tax payable widgets, and no lengthy client profile headers.
 * **Fast Project & File Creation**: Creating a project takes seconds (Client Name + Project Time + Project Type), and adding files to a project is always one click or drag-and-drop away without manual file tagging.
 * **Calm Document Extraction**: Automatic extraction kicks off when PDF invoices land in a project, saves payloads into Firestore without UI clutter, and communicates status through a quiet counter (e.g., `1/10 extracted`).
+* **Zero-Friction VAT Reconciliation**: Normalized comparison between extracted PDF invoices and KRA prepopulated Excel sheets surfaces validation errors, amount discrepancies, probable matches, and missing records cleanly inside the project's **`Tasks & Issues`** tab.
 * **High-Fidelity Visual Restraint**: Generous whitespace, strong typographic hierarchy, uniform list rows, and zero AI-template visual clutter.

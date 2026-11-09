@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Client, MonthProject, ProjectType } from "@/types";
@@ -46,21 +46,19 @@ export function AddMonthProjectModal({
   const [customType, setCustomType] = useState<string>("");
   const [projectTime, setProjectTime] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
 
-  // Synchronize client selection whenever modal opens or client list updates
-  useEffect(() => {
+  // Synchronize client selection when modal opens
+  if (open !== prevOpen) {
+    setPrevOpen(open);
     if (open) {
       if (client?.id) {
         setClientId(client.id);
-      } else if (clientId && clients.some((c) => c.id === clientId)) {
-        // Keep current valid selection
-      } else if (clients.length > 0) {
-        setClientId(clients[0].id);
-      } else {
-        setClientId("");
+      } else if (!clientId || !clients.some((c) => c.id === clientId)) {
+        setClientId(clients[0]?.id || "");
       }
     }
-  }, [open, client, clients]);
+  }
 
   const selectedClient = client || clients.find((c) => c.id === clientId) || clients[0];
 
