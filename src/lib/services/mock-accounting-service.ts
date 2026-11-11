@@ -17,11 +17,15 @@ import {
 import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
 import { buildMockETIMSExtraction } from "./kaunty-extraction-client";
 import {
-  mapExtractedPdfToVatRecord,
-  parseKraWorkbookFile,
-  runFullVatReconciliationPipeline,
+  normalizeKraExcelRecords,
+  isKraWorkbookFileName,
+  normalizeExtractedInvoices,
+  partitionNormalizedData,
+  runBidirectionalKraReconciliation,
+  runProjectReconciliationEngine,
   NormalizedVatRecord,
 } from "@/lib/reconciliation";
+import type { KraReconciliationSummary } from "@/types";
 import {
   validateSingleInvoice,
   runInvoiceValidationLoop,
@@ -522,6 +526,16 @@ export class MockAccountingService implements IAccountingService {
       this.saveMonthProjects(projects, uid);
     }
 
+    // Phase 11: uploading a KRA workbook to a project whose PDFs are
+    // already extracted/validated auto-runs KRA reconciliation.
+    if (isKraWorkbookFileName(input.name)) {
+      try {
+        await this.syncKraAfterValidation(input.clientId, input.monthProjectId, uid);
+      } catch {
+        // Non-fatal
+      }
+    }
+
     return newFile;
   }
 
@@ -558,6 +572,18 @@ export class MockAccountingService implements IAccountingService {
         updatedAt: new Date().toISOString(),
       };
       this.saveMonthProjects(projects, uid);
+    }
+
+    // Phase 11: removing a PDF or KRA workbook re-runs the full
+    // validation + KRA pipeline so duplicate flags and summaries stay fresh.
+    try {
+      await this.runProjectReconciliation(
+        targetFile.clientId,
+        targetFile.monthProjectId,
+        uid
+      );
+    } catch {
+      // Non-fatal
     }
   }
 
@@ -683,6 +709,8 @@ export class MockAccountingService implements IAccountingService {
         (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
       );
       this.saveIssues([...merged, ...others], uid);
+      // Phase 11: automatically re-run KRA matching right after validation.
+      await this.syncKraAfterValidation(clientId, monthProjectId, uid);
     } catch {
       // Non-fatal
     }
@@ -735,6 +763,13 @@ export class MockAccountingService implements IAccountingService {
       (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
     );
     this.saveIssues([...merged, ...others], uid);
+
+    // Phase 11: automatically re-run KRA matching right after validation.
+    try {
+      await this.syncKraAfterValidation(clientId, monthProjectId, uid);
+    } catch {
+      // Non-fatal
+    }
 
     return summary;
   }
@@ -800,6 +835,80 @@ export class MockAccountingService implements IAccountingService {
     return issues;
   }
 
+  async getProjectReconciliationSummary(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<KraReconciliationSummary | null> {
+    await simulateLatency();
+    const uid = this.resolveUid(userId);
+    const project = this.loadMonthProjects(uid).find(
+      (p) => p.id === monthProjectId && p.clientId === clientId
+    );
+    return project?.reconciliationSummary ?? null;
+  }
+
+  private saveProjectReconciliationSummary(
+    monthProjectId: string,
+    uid: string,
+    summary: KraReconciliationSummary
+  ): void {
+    const projects = this.loadMonthProjects(uid);
+    const idx = projects.findIndex((p) => p.id === monthProjectId);
+    if (idx === -1) return;
+    projects[idx] = {
+      ...projects[idx],
+      reconciliationSummary: summary,
+      updatedAt: new Date().toISOString(),
+    };
+    this.saveMonthProjects(projects, uid);
+  }
+
+  /**
+   * KRA-only sync after validation: rebuilds KRA comparison issues and
+   * `reconciliationSummary` from the already-validated file set while
+   * preserving existing validation tiles and resolved states.
+   */
+  private async syncKraAfterValidation(
+    clientId: string,
+    monthProjectId: string,
+    uid: string
+  ): Promise<void> {
+    const files = this.loadFiles(uid).filter(
+      (f) => f.clientId === clientId && f.monthProjectId === monthProjectId
+    );
+    const excelFiles = files.filter((f) => isKraWorkbookFileName(f.name));
+    if (excelFiles.length === 0) return;
+    const client = this.loadClients(uid).find((c) => c.id === clientId);
+    const kraRecords: NormalizedVatRecord[] = await normalizeKraExcelRecords(
+      excelFiles.map((file) => ({ file }))
+    );
+    const invoiceRecords = normalizeExtractedInvoices(files, {
+      clientName: client?.name,
+    });
+    const partitioned = partitionNormalizedData(invoiceRecords, kraRecords);
+    const { summary, comparisonIssues } = runBidirectionalKraReconciliation(
+      partitioned,
+      { clientId, monthProjectId, userId: uid },
+      { hasKraWorkbook: true }
+    );
+    const existing = this.loadIssues(uid).filter(
+      (i) => i.clientId === clientId && i.monthProjectId === monthProjectId
+    );
+    const statusMap = new Map(existing.map((e) => [e.id, e.status]));
+    for (const ni of comparisonIssues) {
+      const prev = statusMap.get(ni.id);
+      if (prev === "resolved" || prev === "ignored") ni.status = prev;
+    }
+    const validationIssues = existing.filter((i) => i.taskType === "validation");
+    const merged = [...validationIssues, ...comparisonIssues];
+    const others = this.loadIssues(uid).filter(
+      (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
+    );
+    this.saveIssues([...merged, ...others], uid);
+    this.saveProjectReconciliationSummary(monthProjectId, uid, summary);
+  }
+
   async runProjectReconciliation(
     clientId: string,
     monthProjectId: string,
@@ -812,45 +921,32 @@ export class MockAccountingService implements IAccountingService {
     const clientName = client?.name;
     const project = await this.getMonthProjectById(monthProjectId, clientId, uid);
 
-    // Phase 10: Run validation loop and persist per-document validation fields
-    const { updatedFiles } = runInvoiceValidationLoop(files, {
+    const excelFiles = files.filter((f) => isKraWorkbookFileName(f.name));
+    const hasKraWorkbook = excelFiles.length > 0;
+    const kraRecords: NormalizedVatRecord[] = hasKraWorkbook
+      ? await normalizeKraExcelRecords(excelFiles.map((file) => ({ file })))
+      : [];
+
+    const engineResult = runProjectReconciliationEngine({
+      files,
+      kraRecords,
+      clientId,
+      monthProjectId,
+      userId: uid,
       clientName,
-      project: project as any,
+      project: (project ?? undefined) as MonthProject | undefined,
+      hasKraWorkbook,
     });
+
+    // Persist per-document validation fields produced by the engine loop.
     const allFiles = this.loadFiles(uid);
-    for (const uf of updatedFiles) {
+    for (const uf of engineResult.updatedFiles) {
       const i = allFiles.findIndex((f) => f.id === uf.id);
       if (i !== -1) allFiles[i] = uf;
     }
     this.saveFiles(allFiles, uid);
 
-    const pdfRecords: NormalizedVatRecord[] = [];
-    for (const f of files) {
-      if (f.extractionData) {
-        const rec = mapExtractedPdfToVatRecord(f, clientName);
-        if (rec) pdfRecords.push(rec);
-      }
-    }
-
-    const excelFiles = files.filter((f) =>
-      /\.(xlsx|xlsm|xls|csv)$/i.test(f.name)
-    );
-
-    const kraRecords: NormalizedVatRecord[] = [];
-    for (const f of excelFiles) {
-      const records = await parseKraWorkbookFile(f);
-      kraRecords.push(...records);
-    }
-
-    const allRecords = [...pdfRecords, ...kraRecords];
-    const newIssues = runFullVatReconciliationPipeline(
-      allRecords,
-      clientId,
-      monthProjectId,
-      uid,
-      updatedFiles, // use validated files for unified pipeline
-      { clientName, project: (project as unknown as undefined) }
-    );
+    const newIssues = engineResult.issues;
 
     // Preserve resolved/ignored states where possible (by deterministic id)
     const existingIssues = this.loadIssues(uid).filter(
@@ -868,6 +964,11 @@ export class MockAccountingService implements IAccountingService {
     );
     const updated = [...newIssues, ...existing];
     this.saveIssues(updated, uid);
+    this.saveProjectReconciliationSummary(
+      monthProjectId,
+      uid,
+      engineResult.reconciliationSummary
+    );
 
     return newIssues;
   }

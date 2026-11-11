@@ -22,6 +22,61 @@ export interface NormalizedVatRecord {
   docType: VatDocType;
 }
 
+export type KraMatchClassification =
+  | "matched"
+  | "amount_mismatch"
+  | "missing_in_kra"
+  | "missing_in_invoices";
+
+export interface ClassifiedVatTransaction {
+  classification: KraMatchClassification;
+  direction: VatDirection;
+  invoice?: NormalizedVatRecord;
+  kraRecord?: NormalizedVatRecord;
+  probable?: boolean;
+  comparisons?: ReconciliationComparisonDetail[];
+  varianceAmount?: number;
+}
+
+export interface DirectionReconciliationReport {
+  direction: VatDirection;
+  totalInvoices: number;
+  totalKraRecords: number;
+  matchedCount: number;
+  missingInKraCount: number;
+  amountMismatchCount: number;
+  missingInvoicesInKraCount: number;
+  probableMatchCount?: number;
+  summaryText: string;
+}
+
+export interface KraReconciliationSummary {
+  hasKraWorkbook: boolean;
+  overall: DirectionReconciliationReport;
+  sales: DirectionReconciliationReport;
+  purchases: DirectionReconciliationReport;
+  reconciledAt: string;
+}
+
+export interface PartitionedNormalizedData {
+  sales: {
+    invoices: NormalizedVatRecord[];
+    kraRecords: NormalizedVatRecord[];
+  };
+  purchases: {
+    invoices: NormalizedVatRecord[];
+    kraRecords: NormalizedVatRecord[];
+  };
+}
+
+export interface ProjectReconciliationRunResult {
+  issues: ReconciliationIssue[];
+  reconciliationSummary: KraReconciliationSummary;
+  validationSummary: import("./validation").ProjectValidationSummary;
+  partitionedData: PartitionedNormalizedData;
+  classifications: ClassifiedVatTransaction[];
+}
+
 export type ReconciliationTaskType =
   | "validation"
   | "mismatch"

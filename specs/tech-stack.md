@@ -30,7 +30,18 @@ This repository hosts the **frontend web application** for the accounting worksp
            │ Document Extraction API   │               │ Invoice Validation Engine │
            │ Kaunty Run App (Cloud Run)│──────────────▶│ Sales eTIMS & Purchase    │
            │ 1-by-1 sequential loop    │               │ Schemas + Validation Loop │
-           └───────────────────────────┘               └───────────────────────────┘
+           └───────────────────────────┘               └─────────────┬─────────────┘
+                                                                     │
+                                                                     ▼
+                                                       ┌───────────────────────────┐
+                                                       │ Post-Extraction Stage     │
+                                                       │ • KRA Excel + Invoice     │
+                                                       │   Normalization (Sales &  │
+                                                       │   Purchases Separate)     │
+                                                       │ • PIN + Invoice # Match   │
+                                                       │ • 4-Way Classification &  │
+                                                       │   Simple Summary Report   │
+                                                       └───────────────────────────┘
 ```
 
 ---
@@ -368,12 +379,12 @@ export interface ProjectValidationSummary {
 
 ---
 
-## 7. VAT Reconciliation Pipeline & `Tasks & Issues` Engine (`src/lib/reconciliation/`)
+## 7. Post-Extraction KRA & Invoice Normalization, Bidirectional Matching & Simple Reconciliation Report (`src/lib/reconciliation/`)
 
-Once PDF invoices are extracted into `ETIMSInvoiceCanonical` payloads and the KRA prepopulated Excel workbook (`.xlsx`, `.xlsm`, `.xls`, `.csv`) is uploaded to the project, the reconciliation engine executes a 4-Task pipeline and populates the project's **`Tasks & Issues`** tab.
+Immediately after PDF invoice extraction (and per-invoice validation) completes, the next stage in the pipeline normalizes both the **KRA Excel records** and the **extracted invoices info** for the Excel sheet comparison, keeps **Sales** and **Purchases** strictly separated, checks whether every KRA record has a matching invoice and whether every extracted invoice has a matching KRA record, and produces a **Simple Reconciliation Report** alongside actionable `Tasks & Issues` items.
 
-### Step 0: Unified Canonical VAT Schema (`src/types/reconciliation.ts`)
-Both extracted PDF invoices and KRA prepopulated Excel rows are normalized into a single schema (`NormalizedVatRecord`), strictly separated by `direction` (`"sales"` vs. `"purchases"`):
+### 7.1 Stage 1: Unified Canonical VAT Normalization & Sales/Purchases Separation (`src/types/reconciliation.ts`)
+Both extracted PDF invoices (`source: "invoice_pdf"`) and KRA prepopulated Excel rows (`source: "kra_excel"`) are normalized into a single Excel-ready schema (`NormalizedVatRecord`) and partitioned into isolated **Sales** (`direction: "sales"`) and **Purchases** (`direction: "purchases"`) sets:
 
 ```typescript
 export type VatDirection = "sales" | "purchases";
@@ -385,8 +396,8 @@ export interface NormalizedVatRecord {
   source: "invoice_pdf" | "kra_excel";
   sourceFileId: string;
   sourceFileName: string;
-  direction: VatDirection;           // "sales" | "purchases" (never mixed)
-  counterpartyPin: string;           // Uppercase, trimmed, stripped of spaces/dashes
+  direction: VatDirection;           // "sales" | "purchases" (strictly separated, never mixed)
+  counterpartyPin: string;           // Supplier PIN (purchases) or Buyer PIN (sales) — uppercase, trimmed, stripped of spaces/dashes
   counterpartyName: string;
   invoiceNo: string;                 // Normalized invoice / CU invoice number (leading zeros normalized)
   rawInvoiceNo: string;              // Original unnormalized invoice number for display
@@ -399,30 +410,70 @@ export interface NormalizedVatRecord {
   totalAmount: number;               // Negative for credit_note
   docType: VatDocType;               // "invoice" | "credit_note"
 }
+
+export interface PartitionedNormalizedData {
+  sales: {
+    invoices: NormalizedVatRecord[];
+    kraRecords: NormalizedVatRecord[];
+  };
+  purchases: {
+    invoices: NormalizedVatRecord[];
+    kraRecords: NormalizedVatRecord[];
+  };
+}
 ```
 
-### The 4-Task Reconciliation Pipeline
-1. **Task 1 — Invoice Schema & Rule Validation (`taskType: "validation"`)**:
-   * **PIN Format**: Must match `^[A-Z]\d{9}[A-Z]$` (e.g., `P051234567A`).
-   * **Dates**: Valid calendar date, not in the future, and within the valid filing / claim window for the project period.
-   * **Amounts**: Numeric values; negative values permitted strictly for `credit_note`.
-   * **VAT Rate**: Must resolve to `16%`, `8%`, `0%`, or `exempt`.
-   * **Arithmetic**: `taxableValue × rate ≈ vatAmount` and `taxableValue + vatAmount ≈ totalAmount` within a `±1.00 KES` rounding tolerance.
-   * **Required Fields**: `invoiceNo`, `counterpartyPin`, and eTIMS control unit fields (`cuInvoiceNo`).
-   * **Duplicates**: Flags duplicate `direction + counterpartyPin + invoiceNo` across uploaded invoices.
-   * *Output*: Emits one `ReconciliationIssue` per failed rule without mutating the underlying invoice.
-2. **Task 2 — Field-by-Field Excel vs. Invoice Matching (`taskType: "mismatch"`)**:
-   * Joins `invoice_pdf` and `kra_excel` records on `direction + counterpartyPin + invoiceNo`.
-   * Compares `invoiceDate` (exact match), `taxableValue`, `vatAmount`, and `totalAmount` (`±1.00 KES` tolerance), and `vatRate` category.
-   * Classifies matched pairs as `exact_match` (no issue created) or `match_with_differences` (creates an actionable issue listing which fields differ and the exact KES variance).
-3. **Fallback Probable-Match Pass (`taskType: "probable_match"`)**:
-   * Before declaring unmatched rows missing, compares remaining `left_only` and `right_only` records on `direction + counterpartyPin + invoiceDate + totalAmount (±1.00 KES)`.
-   * Pairs that match are linked and flagged as **"Probable Match (Invoice Number Differs)"** so formatting differences between trader invoice numbers and KRA CU numbers do not cause false missing-record alarms.
-4. **Tasks 3 & 4 — Missing Records on Either Side (`taskType: "missing_in_invoices" | "missing_in_kra"`)**:
-   * **Task 3 (`right_only` — In KRA Prepopulated, Missing Invoice PDF)**: Emits a `missing_in_invoices` issue prompting the accountant to obtain/upload the missing tax invoice.
-   * **Task 4 (`left_only` — In Uploaded Invoices, Missing in KRA Prepopulated)**: Emits a `missing_in_kra` issue alerting the accountant that an uploaded invoice is absent from the KRA eTIMS prepopulated schedule.
+### 7.2 Stage 2: Supplier PIN + Invoice Number Matching & 4-Way Classification
+Within each isolated direction (**Purchases** and **Sales** separately), the engine checks whether each KRA record has a matching invoice and whether each extracted invoice has a matching KRA record:
 
-### `ReconciliationIssue` Model
+1. **Step 1 — Match KRA Supplier/Counterparty PIN with Invoice Supplier/Counterparty PIN**:
+   * Candidate pairs must share the exact normalized `counterpartyPin` (`invoice.counterpartyPin === kra.counterpartyPin`).
+2. **Step 2 — Match Invoice Number with KRA Invoice Number**:
+   * Within matching PIN records, matches the transaction's normalized invoice number (`invoiceNo`, `cuInvoiceNo`, or `traderInvoiceNo`) against the KRA record's normalized `invoiceNo` / `cuInvoiceNo`.
+   * Includes a secondary fallback probable-match pass on `direction + counterpartyPin + invoiceDate + totalAmount (±1.00 KES)` to catch transactions where the trader invoice number on the PDF differs in format from the KRA Control Unit (CU) invoice number.
+3. **Step 3 — Four-Way Transaction Classification (`KraMatchClassification`)**:
+   * Every transaction across extracted invoices and KRA Excel rows is classified into one of four outcomes:
+     * **`matched`**: Supplier PIN and invoice number match, and `taxableValue`, `vatAmount`, and `totalAmount` match within `±1.00 KES`.
+     * **`amount_mismatch`**: Supplier PIN and invoice number match, but one or more amounts (`taxableValue`, `vatAmount`, or `totalAmount`) differ beyond `±1.00 KES` (emits a `mismatch` issue showing the exact KES variance).
+     * **`missing_in_kra`**: Extracted PDF invoice has no matching record in the KRA Excel sheet (emits a `missing_in_kra` issue).
+     * **`missing_in_invoices` (*Missing Invoice, but in KRA*)**: KRA Excel record has no matching uploaded PDF invoice (emits a `missing_in_invoices` issue).
+
+### 7.3 Stage 3: Simple Reconciliation Report Model (`KraReconciliationSummary`)
+After matching and classification complete, the pipeline generates a concise, plain-language report summarizing what was done across Sales, Purchases, and overall:
+
+```typescript
+export type KraMatchClassification =
+  | "matched"
+  | "amount_mismatch"
+  | "missing_in_kra"
+  | "missing_in_invoices";
+
+export interface DirectionReconciliationReport {
+  direction: VatDirection;
+  totalInvoices: number;
+  totalKraRecords: number;
+  matchedCount: number;              // e.g., 20 matched invoices
+  missingInKraCount: number;         // e.g., 3 missing in KRA
+  amountMismatchCount: number;       // e.g., 1 amount mismatch
+  missingInvoicesInKraCount: number; // e.g., 2 missing invoices but in KRA
+  probableMatchCount?: number;
+  summaryText: string;               // e.g., "Matched 20 invoices · 3 missing in KRA · 1 amount mismatch · 2 missing invoices but in KRA."
+}
+
+export interface KraReconciliationSummary {
+  hasKraWorkbook: boolean;
+  overall: DirectionReconciliationReport;
+  sales: DirectionReconciliationReport;
+  purchases: DirectionReconciliationReport;
+  reconciledAt: string;
+}
+```
+
+* **Quiet Report Display in `Tasks & Issues`**:
+  * Rendered at the top of the project's **`Tasks & Issues`** tab as clean, scannable summary lines (e.g., *"Matched 20 invoices · 3 missing in KRA · 1 amount mismatch · 2 missing invoices but in KRA"*), broken down by **Purchases** and **Sales** without bloated dashboard cards.
+  * Followed immediately by the uniform list of actionable `ReconciliationIssue` rows for any validation errors, amount mismatches, missing in KRA records, or missing invoices in KRA.
+
+### 7.4 `ReconciliationIssue` Model
 ```typescript
 export type ReconciliationTaskType =
   | "validation"
@@ -458,6 +509,6 @@ The existing `IAccountingService` contract continues to power both `MockAccounti
 * **Clients**: `getClients()`, `getClientById(id)`, `createClient(input)`, `deleteClient(id)`
 * **Projects**: `getMonthProjects(clientId?)` (returns all projects for the **Projects** tab when `clientId` is omitted, or a single client's projects when `clientId` is passed), `getMonthProjectById(id)`, `createMonthProject(input)`, `deleteMonthProject(id)`
 * **Files**: `getFiles(clientId, projectId)` (returns the flat list of files in the project), `uploadFile(input, onProgress?)`, `deleteFile(fileId, clientId?, projectId?)`
-* **Extraction**: `extractDocument(fileId, clientId, projectId)` and batch runner `processProjectDocumentExtractions(clientId, projectId)` to run the sequential loop and update Firestore status.
+* **Extraction**: `extractDocument(fileId, clientId, projectId)` and batch runner `processProjectDocumentExtractions(clientId, projectId)` to run the sequential loop, update Firestore status, and automatically trigger validation and KRA normalization/reconciliation next.
 * **Invoice Validation Engine**: `validateDocument(fileId, clientId, projectId)` and sequential loop runner `validateProjectInvoices(clientId, projectId, onProgress?)` returning `ProjectValidationSummary` and persisting per-document `validationStatus` / `validationResult`.
-* **VAT Reconciliation & Issues**: `getProjectIssues(clientId, projectId)`, `runProjectReconciliation(clientId, projectId)`, and `updateIssueStatus(clientId, projectId, issueId, status)`.
+* **KRA Normalization, Bidirectional Matching & Reconciliation Issues**: `getProjectIssues(clientId, projectId)`, `runProjectReconciliation(clientId, projectId)` (normalizes KRA Excel & extracted invoices with Sales and Purchases separated, matches PIN + invoice number, classifies records, and builds `KraReconciliationSummary`), and `updateIssueStatus(clientId, projectId, issueId, status)`.

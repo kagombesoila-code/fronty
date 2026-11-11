@@ -1,3 +1,5 @@
+import type { KraReconciliationSummary } from "./reconciliation";
+
 export type MonthProjectStatus = "open" | "in_review" | "reconciled" | "closed";
 
 export type ProjectType =
@@ -33,6 +35,7 @@ export interface MonthProject {
   fileCounts: MonthProjectFileCounts;
   reconciledAt?: string;
   notes?: string;
+  reconciliationSummary?: KraReconciliationSummary;
   createdAt: string;
   updatedAt: string;
 }

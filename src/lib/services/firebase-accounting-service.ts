@@ -37,11 +37,15 @@ import {
 import { isPdfInvoiceFile, getInitialExtractionStatus } from "@/lib/utils/file-format";
 import { extractPdfWithKaunty } from "./kaunty-extraction-client";
 import {
-  mapExtractedPdfToVatRecord,
-  parseKraWorkbookFile,
-  runFullVatReconciliationPipeline,
+  normalizeKraExcelRecords,
+  isKraWorkbookFileName,
+  normalizeExtractedInvoices,
+  partitionNormalizedData,
+  runBidirectionalKraReconciliation,
+  runProjectReconciliationEngine,
   NormalizedVatRecord,
 } from "@/lib/reconciliation";
+import type { KraReconciliationSummary } from "@/types";
 import {
   validateSingleInvoice,
   runInvoiceValidationLoop,
@@ -677,6 +681,16 @@ export class FirebaseAccountingService implements IAccountingService {
         .uploadFile({ ...input, userId: uid })
         .catch(() => {});
 
+      // Phase 11: uploading a KRA workbook to a project whose PDFs are
+      // already extracted/validated auto-runs KRA reconciliation.
+      if (isKraWorkbookFileName(input.name)) {
+        try {
+          await this.syncKraAfterValidation(input.clientId, input.monthProjectId, uid);
+        } catch {
+          // Non-fatal
+        }
+      }
+
       return newDoc;
     } catch (uploadError) {
       console.warn("Firebase upload error, falling back to local service:", uploadError);
@@ -770,6 +784,16 @@ export class FirebaseAccountingService implements IAccountingService {
       }
 
       await this.fallbackService.deleteFile(fileId, resolvedClientId, resolvedProjectId, uid).catch(() => {});
+
+      // Phase 11: removing a PDF or KRA workbook re-runs the full
+      // validation + KRA pipeline so duplicate flags and summaries stay fresh.
+      if (resolvedClientId && resolvedProjectId) {
+        try {
+          await this.runProjectReconciliation(resolvedClientId, resolvedProjectId, uid);
+        } catch {
+          // Non-fatal
+        }
+      }
     } catch {
       await this.fallbackService.deleteFile(fileId, clientId, monthProjectId, uid);
     }
@@ -990,6 +1014,8 @@ export class FirebaseAccountingService implements IAccountingService {
         const ref = doc(issuesRef, ni.id);
         await setDoc(ref, ni).catch(() => {});
       }
+      // Phase 11: automatically re-run KRA matching right after validation.
+      await this.syncKraAfterValidation(clientId, monthProjectId, uid);
     } catch {
       // Non-fatal
     }
@@ -1046,11 +1072,133 @@ export class FirebaseAccountingService implements IAccountingService {
         await setDoc(ref, ni).catch(() => {});
       }
 
+      // Phase 11: automatically re-run KRA matching right after validation.
+      try {
+        await this.syncKraAfterValidation(clientId, monthProjectId, uid);
+      } catch {
+        // Non-fatal
+      }
+
       void this.fallbackService.validateProjectInvoices(clientId, monthProjectId, onFileUpdated, uid).catch(() => {});
       return summary;
     } catch {
       return this.fallbackService.validateProjectInvoices(clientId, monthProjectId, onFileUpdated, uid);
     }
+  }
+
+  // --- Phase 11 KRA Reconciliation Summary ---
+
+  async getProjectReconciliationSummary(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<KraReconciliationSummary | null> {
+    const uid = this.resolveUserId(userId);
+    try {
+      const project = await this.getMonthProjectById(monthProjectId, clientId, uid);
+      return project?.reconciliationSummary ?? null;
+    } catch {
+      return this.fallbackService.getProjectReconciliationSummary(
+        clientId,
+        monthProjectId,
+        uid
+      );
+    }
+  }
+
+  private async saveProjectReconciliationSummary(
+    clientId: string,
+    monthProjectId: string,
+    uid: string,
+    summary: KraReconciliationSummary
+  ): Promise<void> {
+    try {
+      const projectRef = doc(
+        db,
+        "users",
+        uid,
+        "clients",
+        clientId,
+        "projects",
+        monthProjectId
+      );
+      await updateDoc(projectRef, {
+        reconciliationSummary: summary,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch {
+      // Best-effort persistence; fallback mirror keeps parity on failure.
+    }
+  }
+
+  private async buildKraSources(
+    excelFiles: FileItem[]
+  ): Promise<Array<{ file: FileItem; buffer?: ArrayBuffer }>> {
+    const sources: Array<{ file: FileItem; buffer?: ArrayBuffer }> = [];
+    for (const f of excelFiles) {
+      let buffer: ArrayBuffer | undefined;
+      if (this.cachedInMemoryFiles.has(f.id)) {
+        const cachedFile = this.cachedInMemoryFiles.get(f.id);
+        buffer = await cachedFile?.arrayBuffer();
+      }
+      sources.push({ file: f, buffer });
+    }
+    return sources;
+  }
+
+  /**
+   * KRA-only sync after validation: rebuilds KRA comparison issues and
+   * `reconciliationSummary` while preserving validation tiles and resolved
+   * states.
+   */
+  private async syncKraAfterValidation(
+    clientId: string,
+    monthProjectId: string,
+    uid: string
+  ): Promise<void> {
+    const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
+    const excelFiles = files.filter((f) => isKraWorkbookFileName(f.name));
+    if (excelFiles.length === 0) return;
+    const client = await this.getClientById(clientId, uid).catch(() => null);
+    const kraRecords: NormalizedVatRecord[] = await normalizeKraExcelRecords(
+      await this.buildKraSources(excelFiles)
+    );
+    const invoiceRecords = normalizeExtractedInvoices(files, {
+      clientName: client?.name,
+    });
+    const partitioned = partitionNormalizedData(invoiceRecords, kraRecords);
+    const { summary, comparisonIssues } = runBidirectionalKraReconciliation(
+      partitioned,
+      { clientId, monthProjectId, userId: uid },
+      { hasKraWorkbook: true }
+    );
+    const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
+    const existingSnaps = await getDocs(issuesRef);
+    const existingIssues = existingSnaps.docs.map(
+      (d) => d.data() as ReconciliationIssue
+    );
+    const statusMap = new Map(existingIssues.map((e) => [e.id, e.status]));
+    for (const ni of comparisonIssues) {
+      const prev = statusMap.get(ni.id);
+      if (prev === "resolved" || prev === "ignored") ni.status = prev;
+    }
+    // Replace only KRA comparison issues; validation tiles stay untouched.
+    for (const d of existingSnaps.docs) {
+      const data = d.data() as ReconciliationIssue;
+      if (data.taskType !== "validation") {
+        await deleteDoc(d.ref).catch(() => {});
+      }
+    }
+    for (const issue of comparisonIssues) {
+      const issueDocRef = doc(issuesRef, issue.id);
+      await setDoc(issueDocRef, issue).catch(() => {});
+    }
+    await this.saveProjectReconciliationSummary(
+      clientId,
+      monthProjectId,
+      uid,
+      summary
+    );
   }
 
   // --- Phase 9 VAT Reconciliation Methods ---
@@ -1085,13 +1233,26 @@ export class FirebaseAccountingService implements IAccountingService {
       const clientName = client?.name;
       const project = await this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null);
 
-      // Phase 10: Persist validation loop first
-      const { updatedFiles } = runInvoiceValidationLoop(files, {
+      const excelFiles = files.filter((f) => isKraWorkbookFileName(f.name));
+      const hasKraWorkbook = excelFiles.length > 0;
+      const kraRecords: NormalizedVatRecord[] = hasKraWorkbook
+        ? await normalizeKraExcelRecords(await this.buildKraSources(excelFiles))
+        : [];
+
+      const engineResult = runProjectReconciliationEngine({
+        files,
+        kraRecords,
+        clientId,
+        monthProjectId,
+        userId: uid,
         clientName,
-        project: project as any,
+        project: (project ?? undefined) as MonthProject | undefined,
+        hasKraWorkbook,
       });
+
+      // Persist per-document validation fields produced by the engine loop.
       const docsRef = this.getUserDocumentsRef(uid, clientId, monthProjectId);
-      for (const uf of updatedFiles) {
+      for (const uf of engineResult.updatedFiles) {
         const ref = doc(docsRef, uf.id);
         await updateDoc(ref, {
           validationStatus: uf.validationStatus,
@@ -1100,38 +1261,7 @@ export class FirebaseAccountingService implements IAccountingService {
         }).catch(() => {});
       }
 
-      const pdfRecords: NormalizedVatRecord[] = [];
-      for (const f of files) {
-        if (f.extractionData) {
-          const rec = mapExtractedPdfToVatRecord(f, clientName);
-          if (rec) pdfRecords.push(rec);
-        }
-      }
-
-      const excelFiles = files.filter((f) =>
-        /\.(xlsx|xlsm|xls|csv)$/i.test(f.name)
-      );
-
-      const kraRecords: NormalizedVatRecord[] = [];
-      for (const f of excelFiles) {
-        let buffer: ArrayBuffer | undefined;
-        if (this.cachedInMemoryFiles.has(f.id)) {
-          const cachedFile = this.cachedInMemoryFiles.get(f.id);
-          buffer = await cachedFile?.arrayBuffer();
-        }
-        const records = await parseKraWorkbookFile(f, buffer);
-        kraRecords.push(...records);
-      }
-
-      const allRecords = [...pdfRecords, ...kraRecords];
-      const newIssues = runFullVatReconciliationPipeline(
-        allRecords,
-        clientId,
-        monthProjectId,
-        uid,
-        updatedFiles,
-        { clientName, project: (project as unknown as undefined) }
-      );
+      const newIssues = engineResult.issues;
 
       // Preserve resolved states
       const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
@@ -1154,6 +1284,13 @@ export class FirebaseAccountingService implements IAccountingService {
         const issueDocRef = doc(issuesRef, issue.id);
         await setDoc(issueDocRef, issue);
       }
+
+      await this.saveProjectReconciliationSummary(
+        clientId,
+        monthProjectId,
+        uid,
+        engineResult.reconciliationSummary
+      );
 
       // Sync fallback service
       void this.fallbackService

@@ -8,12 +8,13 @@ import {
   CheckCircle2,
   RotateCcw,
 } from "lucide-react";
-import { ReconciliationIssue, ProjectValidationSummary } from "@/types";
+import { ReconciliationIssue, ProjectValidationSummary, KraReconciliationSummary } from "@/types";
 
 interface ProjectTasksIssuesListProps {
   issues: ReconciliationIssue[];
   isLoading?: boolean;
   validationSummary?: ProjectValidationSummary | null;
+  reconciliationSummary?: KraReconciliationSummary | null;
   onResolveToggle: (issue: ReconciliationIssue) => void;
   onPreviewPdf?: (fileId: string) => void;
   onRunReconciliation?: () => void;
@@ -23,6 +24,7 @@ export function ProjectTasksIssuesList({
   issues,
   isLoading,
   validationSummary,
+  reconciliationSummary,
   onResolveToggle,
   onPreviewPdf,
   onRunReconciliation,
@@ -60,9 +62,43 @@ export function ProjectTasksIssuesList({
   }
 
   const showValidationSummary = validationSummary && validationSummary.totalEvaluated > 0;
+  const showKraSummary = Boolean(reconciliationSummary?.hasKraWorkbook);
   const hasIssues = issues.length > 0;
 
-  if (!hasIssues && !showValidationSummary) {
+  const renderSummaryPanel = () => {
+    if (!showValidationSummary && !showKraSummary) return null;
+    return (
+      <div className="rounded border border-zinc-200 bg-white px-5 py-4">
+        {showValidationSummary && (
+          <>
+            <p className="text-sm text-zinc-700 tabular-nums">{validationSummary!.sales.summaryText}</p>
+            <p className="mt-1 text-sm text-zinc-700 tabular-nums">{validationSummary!.purchases.summaryText}</p>
+          </>
+        )}
+        {showKraSummary && (
+          <>
+            <p className={`${showValidationSummary ? "mt-3 " : ""}text-sm text-zinc-700 tabular-nums`}>
+              KRA Reconciliation: {reconciliationSummary!.overall.summaryText}
+            </p>
+            {(reconciliationSummary!.purchases.totalInvoices > 0 ||
+              reconciliationSummary!.purchases.totalKraRecords > 0) && (
+              <p className="mt-1 text-sm text-zinc-700 tabular-nums">
+                Purchases: {reconciliationSummary!.purchases.summaryText}
+              </p>
+            )}
+            {(reconciliationSummary!.sales.totalInvoices > 0 ||
+              reconciliationSummary!.sales.totalKraRecords > 0) && (
+              <p className="mt-1 text-sm text-zinc-700 tabular-nums">
+                Sales: {reconciliationSummary!.sales.summaryText}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  if (!hasIssues && !showValidationSummary && !showKraSummary) {
     return (
       <div className="rounded border border-zinc-200 bg-white p-12 text-center">
         <p className="text-sm font-medium text-zinc-900">
@@ -85,13 +121,10 @@ export function ProjectTasksIssuesList({
     );
   }
 
-  if (!hasIssues && showValidationSummary) {
+  if (!hasIssues && (showValidationSummary || showKraSummary)) {
     return (
       <div className="space-y-4">
-        <div className="rounded border border-zinc-200 bg-white px-5 py-4">
-          <p className="text-sm text-zinc-700 tabular-nums">{validationSummary!.sales.summaryText}</p>
-          <p className="mt-1 text-sm text-zinc-700 tabular-nums">{validationSummary!.purchases.summaryText}</p>
-        </div>
+        {renderSummaryPanel()}
         <div className="rounded border border-zinc-200 bg-white p-8 text-center">
           <p className="text-sm font-medium text-zinc-900">No open issues</p>
           <p className="mt-1 text-sm text-zinc-500">All validated invoices passed and no KRA discrepancies were found.</p>
@@ -132,13 +165,8 @@ export function ProjectTasksIssuesList({
 
   return (
     <div className="space-y-4">
-      {/* Quiet Validation Summary Lines */}
-      {showValidationSummary && (
-        <div className="rounded border border-zinc-200 bg-white px-5 py-4">
-          <p className="text-sm text-zinc-700 tabular-nums">{validationSummary!.sales.summaryText}</p>
-          <p className="mt-1 text-sm text-zinc-700 tabular-nums">{validationSummary!.purchases.summaryText}</p>
-        </div>
-      )}
+      {/* Quiet Validation + KRA Reconciliation Summary Lines */}
+      {renderSummaryPanel()}
 
       {/* Quiet Status Filter Bar */}
       <div className="flex items-center justify-between border-b border-zinc-200 pb-3">

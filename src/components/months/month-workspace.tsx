@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { FileItem, ReconciliationIssue } from "@/types";
+import { FileItem, ReconciliationIssue, KraReconciliationSummary } from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { formatFileSize } from "@/lib/format";
 import { getFileKindMetadata } from "@/lib/file-utils";
@@ -29,6 +29,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     deleteFile,
     processProjectDocumentExtractions,
     getProjectIssues,
+    getProjectReconciliationSummary,
     runProjectReconciliation,
     updateIssueStatus,
   } = useAccounting();
@@ -37,6 +38,8 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
   const [issues, setIssues] = useState<ReconciliationIssue[]>([]);
+  const [reconciliationSummary, setReconciliationSummary] =
+    useState<KraReconciliationSummary | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [selectedFileForPreview, setSelectedFileForPreview] = useState<FileItem | null>(null);
@@ -75,6 +78,33 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return buildProjectValidationSummary(validatedResults);
   }, [files]);
 
+  const refreshIssuesAndSummary = useCallback(async () => {
+    if (!client || !monthProject) return;
+    try {
+      const [freshIssues, freshSummary] = await Promise.all([
+        getProjectIssues(client.id, monthProject.id),
+        getProjectReconciliationSummary(client.id, monthProject.id),
+      ]);
+      setIssues(freshIssues);
+      setReconciliationSummary(freshSummary);
+    } catch {
+      // Non-fatal: keep last-known state.
+    }
+  }, [client, monthProject, getProjectIssues, getProjectReconciliationSummary]);
+
+  const refreshSummaryOnly = useCallback(async () => {
+    if (!client || !monthProject) return;
+    try {
+      const freshSummary = await getProjectReconciliationSummary(
+        client.id,
+        monthProject.id
+      );
+      setReconciliationSummary(freshSummary);
+    } catch {
+      // Non-fatal
+    }
+  }, [client, monthProject, getProjectReconciliationSummary]);
+
   // Load project's files (flat list) and auto-resume pending PDF extractions
   useEffect(() => {
     if (!client || !monthProject) return;
@@ -102,10 +132,18 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
                   setFiles((prev) =>
                     prev.map((f) => (f.id === updated.id ? updated : f))
                   );
-                  // Refresh issues live as validation completes
-                  void getProjectIssues(client.id, monthProject.id).then((fresh) => {
-                    if (!isCancelled) setIssues(fresh);
-                  }).catch(() => {});
+                  // Refresh issues + summary live as validation completes
+                  void Promise.all([
+                    getProjectIssues(client.id, monthProject.id),
+                    getProjectReconciliationSummary(client.id, monthProject.id),
+                  ])
+                    .then(([freshIssues, freshSummary]) => {
+                      if (!isCancelled) {
+                        setIssues(freshIssues);
+                        setReconciliationSummary(freshSummary);
+                      }
+                    })
+                    .catch(() => {});
                 }
               }
             );
@@ -122,49 +160,71 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return () => {
       isCancelled = true;
     };
-  }, [client, monthProject, getFiles, processProjectDocumentExtractions, getProjectIssues]);
+  }, [client, monthProject, getFiles, processProjectDocumentExtractions, getProjectIssues, getProjectReconciliationSummary]);
 
-  // Load project issues
+  // Load project issues + reconciliation summary
   useEffect(() => {
     if (!client || !monthProject) return;
     let isCancelled = false;
 
-    getProjectIssues(client.id, monthProject.id)
-      .then((fetched) => {
+    void (async () => {
+      try {
+        const [fetchedIssues, fetchedSummary] = await Promise.all([
+          getProjectIssues(client.id, monthProject.id),
+          getProjectReconciliationSummary(client.id, monthProject.id),
+        ]);
         if (!isCancelled) {
-          setIssues(fetched);
+          setIssues(fetchedIssues);
+          // Prefer the service fetch; fall back to the persisted project value.
+          setReconciliationSummary(
+            fetchedSummary ?? monthProject.reconciliationSummary ?? null
+          );
         }
-      })
-      .catch(() => {});
+      } catch {
+        if (!isCancelled) {
+          setReconciliationSummary(monthProject.reconciliationSummary ?? null);
+        }
+      }
+    })();
 
     return () => {
       isCancelled = true;
     };
-  }, [client, monthProject, getProjectIssues]);
+  }, [client, monthProject, getProjectIssues, getProjectReconciliationSummary]);
 
   const handleUploadSuccess = useCallback(
     (uploaded: FileItem[]) => {
       setFiles((prev) => [...uploaded, ...prev]);
       if (client && monthProject) {
-        void processProjectDocumentExtractions(
-          client.id,
-          monthProject.id,
-          (updated) => {
-            setFiles((prev) =>
-              prev.map((f) => (f.id === updated.id ? updated : f))
-            );
-            void getProjectIssues(client.id, monthProject.id).then(setIssues).catch(() => {});
-          }
-        );
+        const cid = client.id;
+        const pid = monthProject.id;
+        const refreshAfter = () => {
+          void Promise.all([
+            getProjectIssues(cid, pid),
+            getProjectReconciliationSummary(cid, pid),
+          ])
+            .then(([freshIssues, freshSummary]) => {
+              setIssues(freshIssues);
+              setReconciliationSummary(freshSummary);
+            })
+            .catch(() => {});
+        };
+        void processProjectDocumentExtractions(cid, pid, (updated) => {
+          setFiles((prev) =>
+            prev.map((f) => (f.id === updated.id ? updated : f))
+          );
+          refreshAfter();
+        }).then(refreshAfter).catch(refreshAfter);
       }
     },
-    [client, monthProject, processProjectDocumentExtractions, getProjectIssues]
+    [client, monthProject, processProjectDocumentExtractions, getProjectIssues, getProjectReconciliationSummary]
   );
 
   const handleDeleteFile = async (file: FileItem) => {
     try {
       await deleteFile(file.id, client?.id, monthProject?.id);
       setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      await refreshIssuesAndSummary();
       toast.success("Document deleted", {
         description: `${file.name} was removed from this project.`,
       });
@@ -183,6 +243,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         monthProject.id
       );
       setIssues(newIssues);
+      await refreshSummaryOnly();
       const count = newIssues.length;
       toast.success("Reconciliation complete", {
         description: `${count} issue${
@@ -429,6 +490,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
           issues={issues}
           isLoading={isReconciling}
           validationSummary={validationSummary}
+          reconciliationSummary={reconciliationSummary}
           onResolveToggle={handleResolveToggle}
           onPreviewPdf={handlePreviewIssuePdf}
           onRunReconciliation={handleRunReconciliation}

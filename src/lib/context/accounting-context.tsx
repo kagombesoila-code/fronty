@@ -98,6 +98,10 @@ interface AccountingContextValue {
     clientId: string,
     monthProjectId: string
   ) => Promise<ReconciliationIssue[]>;
+  getProjectReconciliationSummary: (
+    clientId: string,
+    monthProjectId: string
+  ) => Promise<import("@/types").KraReconciliationSummary | null>;
   runProjectReconciliation: (
     clientId: string,
     monthProjectId: string
@@ -353,6 +357,14 @@ export function AccountingProvider({
     [currentUser?.uid, service]
   );
 
+  const getProjectReconciliationSummary = useCallback(
+    async (clientId: string, monthProjectId: string) => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.getProjectReconciliationSummary(clientId, monthProjectId, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
   const runProjectReconciliation = useCallback(
     async (clientId: string, monthProjectId: string): Promise<ReconciliationIssue[]> => {
       const uid = currentUser?.uid || service.getUserId?.() || undefined;
@@ -429,6 +441,7 @@ export function AccountingProvider({
       extractDocument,
       processProjectDocumentExtractions,
       getProjectIssues,
+      getProjectReconciliationSummary,
       runProjectReconciliation,
       updateIssueStatus,
       validateDocument,
@@ -463,6 +476,7 @@ export function AccountingProvider({
       extractDocument,
       processProjectDocumentExtractions,
       getProjectIssues,
+      getProjectReconciliationSummary,
       runProjectReconciliation,
       updateIssueStatus,
       validateDocument,

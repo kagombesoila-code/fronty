@@ -1,6 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Client, MonthProject, FileItem, ETIMSInvoiceCanonical } from "@/types";
 import { validateSingleInvoice } from "@/lib/validation";
+import {
+  normalizeExtractedInvoices,
+  partitionNormalizedData,
+  runBidirectionalKraReconciliation,
+  generateDeterministicKraSchedule,
+} from "@/lib/reconciliation";
 
 export const SAMPLE_EXTRACTION_DATA_1: ETIMSInvoiceCanonical = {
   seller_name: "Acme Industrial Supplies Ltd",
@@ -537,4 +543,28 @@ export const INITIAL_FILES: FileItem[] = [
       file.validationStatus = "skipped";
     }
   }
+})();
+
+// Initialize the seeded project's KRA reconciliation summary so the
+// Tasks & Issues tab renders the calm report immediately on first open.
+(function enrichSeedReconciliationSummary() {
+  const seededProject = INITIAL_MONTH_PROJECTS.find(
+    (p) => p.id === "mp-acme-oct-2026"
+  );
+  const seededXlsm = INITIAL_FILES.find((f) => f.id === "file-seed-xlsm-1");
+  if (!seededProject || !seededXlsm) return;
+  const seededFiles = INITIAL_FILES.filter(
+    (f) => f.monthProjectId === "mp-acme-oct-2026"
+  );
+  const seededKra = generateDeterministicKraSchedule(seededXlsm);
+  const seededInvoices = normalizeExtractedInvoices(seededFiles, {
+    clientName: "Acme Logistics LLC",
+  });
+  const partitioned = partitionNormalizedData(seededInvoices, seededKra);
+  const { summary } = runBidirectionalKraReconciliation(
+    partitioned,
+    { clientId: "client-acme", monthProjectId: "mp-acme-oct-2026" },
+    { hasKraWorkbook: true }
+  );
+  seededProject.reconciliationSummary = summary;
 })();

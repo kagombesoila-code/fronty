@@ -276,6 +276,46 @@ export async function parseKraWorkbookFile(
   return generateDeterministicKraSchedule(fileItem);
 }
 
+/** Returns true when a file name looks like a KRA prepopulated workbook. */
+export function isKraWorkbookFileName(name: string): boolean {
+  return /\.(xlsx|xlsm|xls|csv)$/i.test(name || "");
+}
+
+export interface KraExcelSource {
+  file: FileItem;
+  buffer?: ArrayBuffer | Uint8Array;
+  seededRecords?: NormalizedVatRecord[];
+}
+
+/**
+ * Stage 1 (Phase 11): Parse every uploaded KRA workbook (`.xlsx`, `.xlsm`,
+ * `.xls`, `.csv`) into Excel-ready `NormalizedVatRecord` rows.
+ * When `seededRecords` are supplied they are used verbatim (deterministic
+ * mock/test path); otherwise each workbook is parsed via SheetJS with the
+ * deterministic fallback generator for seeded files without a live buffer.
+ */
+export async function normalizeKraExcelRecords(
+  excelSources: KraExcelSource[]
+): Promise<NormalizedVatRecord[]> {
+  const all: NormalizedVatRecord[] = [];
+  for (const source of excelSources) {
+    if (source.seededRecords) {
+      all.push(...source.seededRecords);
+      continue;
+    }
+    const buf: ArrayBuffer | undefined =
+      source.buffer instanceof Uint8Array
+        ? (source.buffer.buffer.slice(
+            source.buffer.byteOffset,
+            source.buffer.byteOffset + source.buffer.byteLength
+          ) as ArrayBuffer)
+        : source.buffer;
+    const records = await parseKraWorkbookFile(source.file, buf);
+    all.push(...records);
+  }
+  return all;
+}
+
 /**
  * Deterministic KRA Schedule Generator for test environments or mock data
  */
@@ -341,6 +381,48 @@ export function generateDeterministicKraSchedule(
       vatRate: "16%",
       vatAmount: 8000,
       totalAmount: 58000,
+      docType: "invoice",
+    },
+    // 4. Sales matched counterpart:
+    // Matches seeded Sales_Invoice_SALES-2026-001.pdf (buyer BrightWave
+    // P051999888A, CU 0112001501, 2026-10-12, KES 58,000) exactly.
+    {
+      id: `vat-kra-${fileItem.id}-4`,
+      source: "kra_excel",
+      sourceFileId: fileItem.id,
+      sourceFileName: fileItem.name,
+      direction: "sales",
+      counterpartyPin: "P051999888A",
+      counterpartyName: "BrightWave Technologies Inc.",
+      invoiceNo: normalizeInvoiceNumber("0112001501"),
+      rawInvoiceNo: "0112001501",
+      cuInvoiceNo: "0112001501",
+      invoiceDate: "2026-10-12",
+      taxableValue: 50000,
+      vatRate: "16%",
+      vatAmount: 8000,
+      totalAmount: 58000,
+      docType: "invoice",
+    },
+    // 5. Sales missing in invoices (in KRA, no PDF uploaded):
+    // Sales-schedule counterpart with no seeded sales PDF sharing its
+    // PIN + date + total.
+    {
+      id: `vat-kra-${fileItem.id}-5`,
+      source: "kra_excel",
+      sourceFileId: fileItem.id,
+      sourceFileName: fileItem.name,
+      direction: "sales",
+      counterpartyPin: "P051444555B",
+      counterpartyName: "Jumbo Jet Freight Ltd",
+      invoiceNo: normalizeInvoiceNumber("0115009001"),
+      rawInvoiceNo: "0115009001",
+      cuInvoiceNo: "0115009001",
+      invoiceDate: "2026-10-21",
+      taxableValue: 75000,
+      vatRate: "16%",
+      vatAmount: 12000,
+      totalAmount: 87000,
       docType: "invoice",
     },
   ];

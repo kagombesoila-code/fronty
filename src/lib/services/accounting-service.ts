@@ -69,6 +69,13 @@ export interface IAccountingService {
     userId?: string
   ): Promise<void>;
 
+  // Phase 11 KRA Reconciliation summary
+  getProjectReconciliationSummary(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<import("@/types").KraReconciliationSummary | null>;
+
   // Phase 9 VAT Reconciliation methods
   getProjectIssues(
     clientId: string,
