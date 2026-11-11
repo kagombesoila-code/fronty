@@ -190,3 +190,58 @@ This roadmap tracks the evolution of the accounting workspace. Phases 1–5 esta
   * Render each validation error, field discrepancy, probable match, or missing record as a clean, uniform list row adhering to `specs/constitution.md` (no KPI card bloat).
   * Allow clicking any issue row to inspect the comparison details, preview the linked PDF invoice in place, or mark the task resolved/ignored.
   * Persist generated `ReconciliationIssue` items under `users/{userId}/clients/{clientId}/projects/{projectId}/issues/{issueId}` (with full Mock & Firebase parity).
+
+---
+
+## Phase 10: Invoice Validation Engine in `Tasks & Issues` — Sales eTIMS & Purchase Schemas, Validation Loop & Error List Tiles
+
+**Goal**: Build a dedicated **Invoice Validation Engine** (`src/lib/validation/`) integrated directly into the existing **`Tasks & Issues`** project tab. First define explicit validation fields, data types, and business rules separately for **Sales eTIMS Invoices** and **Purchase Invoices**; then run a sequential validation loop across every extracted invoice in the project; and display concise validation summary lines inside `Tasks & Issues` (e.g., *"Validated 30 sales invoices · 1 error"*, *"Validated 18 purchase invoices · All passed"*) with uniform list tiles for only the failed invoices showing clear, user-friendly error message(s) on why each failed.
+
+### 10.1 Step 1: Validation Fields & Types Registry (Sales eTIMS vs. Purchase Invoices)
+* [x] **Sales eTIMS Invoice Schema (`sales_etims`)**
+  * Define explicit required/conditional fields and expected types (`src/lib/validation/schemas.ts`):
+    * `seller_name` (`string`, required) & `seller_pin` (`kra_pin` matching `^[A-Z]\d{9}[A-Z]$`, required)
+    * `cu_invoice_number` (`string`, required) & `cu_serial_number` (`string`, required eTIMS Control Unit serial)
+    * `trader_invoice_number` (`string`, required) & `qr_url` (`url | null`, optional verification link)
+    * `buyer_pin` (`kra_pin | null`, optional for B2C; validated when provided for B2B) & `buyer_name` (`string | null`, required when `buyer_pin` is present)
+    * `invoice_date` (`iso_date` `YYYY-MM-DD`, required, valid calendar date, not in the future)
+    * `currency` (`currency_code`, required, e.g. `"KES"`) & `vat_rate` (`"16%" | "8%" | "0%" | "exempt"`, required)
+    * `total_taxable`, `total_tax`, `total_gross` (`number`, required; negative only for credit notes; verified within `±1.00 KES` arithmetic tolerance)
+* [x] **Purchase Invoice Schema (`purchase`)**
+  * Define explicit required fields and expected types for supplier / Input VAT invoices:
+    * `seller_name` (`string`, required supplier name) & `seller_pin` (`kra_pin` matching `^[A-Z]\d{9}[A-Z]$`, required)
+    * `buyer_name` (`string`, required client name) & `buyer_pin` (`kra_pin` matching `^[A-Z]\d{9}[A-Z]$`, strictly required on purchase invoices to claim Input VAT)
+    * `invoice_number` (`string`, required) & `cu_invoice_number` (`string`, required eTIMS Control Unit invoice number for deductible expenses)
+    * `invoice_date` (`iso_date` `YYYY-MM-DD`, required, not in the future, and within the 6-month statutory Input VAT claim window)
+    * `currency` (`currency_code`, required) & `vat_rate` (`"16%" | "8%" | "0%" | "exempt"`, required)
+    * `total_taxable`, `total_tax`, `total_gross` (`number`, required; negative only for credit notes; verified within `±1.00 KES` arithmetic tolerance)
+* [x] **Plain-Language Error Formatter (`src/lib/validation/messages.ts`)**
+  * Map every missing field, invalid type, malformed KRA PIN, out-of-window date, or arithmetic discrepancy to concise, jargon-free error message(s) written for accountants (never raw regex patterns or schema keys).
+
+### 10.2 Step 2: Per-Invoice Validation Loop & Colocated Persistence
+* [x] **Sequential Invoice Validation Loop (`runInvoiceValidationLoop`)**
+  * Iterate over every extracted PDF invoice (`extractionStatus === "completed"`) in the project one by one.
+  * Automatically classify each invoice as `sales_etims` or `purchase` using client identity (seller vs. buyer name/PIN) and document metadata.
+  * Validate all fields, data types, arithmetic rules, and cross-invoice duplicate checks (`direction + counterparty_pin + normalized_invoice_no`) without mutating extracted values.
+  * Produce a structured `InvoiceValidationResult` per invoice (`passed` vs. `failed` with all friendly error messages grouped on that invoice) and an aggregate `ProjectValidationSummary` broken down by Sales eTIMS vs. Purchase invoices.
+* [x] **Automatic & On-Demand Execution + Firestore Persistence**
+  * Trigger the validation loop automatically as PDF invoices complete extraction (even before a KRA Excel sheet is uploaded), and re-evaluate whenever **`Run Reconciliation`** is clicked in `Tasks & Issues`.
+  * Persist `validationStatus` (`idle` | `validating` | `passed` | `failed` | `skipped`), `validationResult`, and `validatedAt` directly on `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}` across both Firebase and Mock adapters.
+
+### 10.3 Step 3: Validation Summary & Error List Tiles Inside `Tasks & Issues`
+* [x] **Preserve Two-Tab Project Workspace (`Documents` | `Tasks & Issues`)**
+  * Keep the clean two-tab project header (`Documents` and `Tasks & Issues`) with no extra tab clutter.
+* [x] **Quiet Validation Summary Lines in `Tasks & Issues`**
+  * At the top of `Tasks & Issues`, display simple, scannable validation status lines by invoice type—e.g., *"Validated 30 sales eTIMS invoices · 1 with errors"* and *"Validated 18 purchase invoices · All passed"* (adhering strictly to anti-slop rules: zero multi-card KPI grids).
+* [x] **Error Invoice List Tiles / Rows**
+  * For every invoice that failed validation, render a clean, uniform list tile/row inside `Tasks & Issues` showing its badge (`SALES ERROR` / `PURCHASE ERROR`), invoice/file title, all plain-language error message(s) explaining why it failed, and a direct **`View`** action to preview the PDF invoice in place (alongside Mark Resolved / Reopen).
+
+### 10.4 Unified Pipeline with VAT Reconciliation
+* [x] **Single Source of Truth in `Tasks & Issues`**
+  * Replace Phase 9's fragmented Task 1 rule checks with the Phase 10 `src/lib/validation/` engine so per-invoice validation errors (grouped cleanly per failed invoice with all its error messages) and Tasks 2–4 KRA Excel comparison issues coexist seamlessly inside `Tasks & Issues`.
+
+### Deliverables & Acceptance Criteria
+* [x] Explicit field and data-type definitions exist for both **Sales eTIMS Invoices** and **Purchase Invoices**.
+* [x] A sequential validation loop verifies every extracted PDF invoice in a project automatically after extraction or during reconciliation.
+* [x] Inside the **`Tasks & Issues`** tab, users immediately see concise validation summary lines (e.g., *"Validated 30 sales invoices"* / *"Validated 18 purchase invoices"*), and for any invoices with errors, clean list tiles displaying the failed invoices and user-friendly error message(s) explaining why.
+* [x] Clicking any error invoice list tile previews its source PDF right in place.

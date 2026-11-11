@@ -88,6 +88,20 @@ export interface IAccountingService {
     userId?: string
   ): Promise<ReconciliationIssue>;
 
+  // Phase 10 Invoice Validation Engine methods
+  validateDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem>;
+  validateProjectInvoices(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<import("@/types").ProjectValidationSummary>;
+
   // Store reset helper for testing / QA
   resetToSeed(userId?: string): Promise<void>;
 }

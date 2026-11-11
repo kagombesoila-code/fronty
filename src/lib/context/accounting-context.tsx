@@ -108,6 +108,16 @@ interface AccountingContextValue {
     issueId: string,
     status: IssueStatus
   ) => Promise<ReconciliationIssue>;
+  validateDocument: (
+    fileId: string,
+    clientId: string,
+    monthProjectId: string
+  ) => Promise<FileItem>;
+  validateProjectInvoices: (
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void
+  ) => Promise<import("@/types").ProjectValidationSummary>;
   resetToSeed: () => Promise<void>;
 }
 
@@ -364,6 +374,22 @@ export function AccountingProvider({
     [currentUser?.uid, service]
   );
 
+  const validateDocument = useCallback(
+    async (fileId: string, clientId: string, monthProjectId: string): Promise<FileItem> => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.validateDocument(fileId, clientId, monthProjectId, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
+  const validateProjectInvoices = useCallback(
+    async (clientId: string, monthProjectId: string, onFileUpdated?: (file: FileItem) => void) => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      return service.validateProjectInvoices(clientId, monthProjectId, onFileUpdated, uid);
+    },
+    [currentUser?.uid, service]
+  );
+
   const resetToSeed = useCallback(async () => {
     setIsLoading(true);
     setActiveClientId(null);
@@ -405,6 +431,8 @@ export function AccountingProvider({
       getProjectIssues,
       runProjectReconciliation,
       updateIssueStatus,
+      validateDocument,
+      validateProjectInvoices,
       resetToSeed,
     }),
     [
@@ -437,6 +465,8 @@ export function AccountingProvider({
       getProjectIssues,
       runProjectReconciliation,
       updateIssueStatus,
+      validateDocument,
+      validateProjectInvoices,
       resetToSeed,
     ]
   );

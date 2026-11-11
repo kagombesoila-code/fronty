@@ -4,7 +4,10 @@ import {
   ReconciliationIssue,
   VatDirection,
 } from "@/types/reconciliation";
+import { FileItem } from "@/types/file-item";
+import { MonthProject } from "@/types/month-project";
 import { normalizeInvoiceNumber } from "./vat-normalizer";
+import { runInvoiceValidationLoop, mapFailedValidationsToIssues } from "@/lib/validation/validator";
 
 function formatKes(amount: number): string {
   return `KES ${Math.abs(amount).toLocaleString("en-US", {
@@ -498,16 +501,35 @@ export function reconcileVatRecords(
 }
 
 /**
- * Full 4-Task Pipeline Coordinator
- * Executes Task 1 (Validation) followed by Tasks 2-4 and Fallback matching.
+ * Full 4-Task Pipeline Coordinator (Phase 10 Unified)
+ * Executes Task 1 (Validation Engine) followed by Tasks 2-4 and Fallback matching.
+ * When `files` is provided, Task 1 uses the Phase 10 Invoice Validation Engine
+ * as the single source of truth (grouped SALES/PURCHASE ERROR tiles) instead of
+ * the legacy fragmented per-rule INVALID rows.
+ * Falls back to legacy validation if no FileItems are supplied (back-compat).
  */
 export function runFullVatReconciliationPipeline(
   records: NormalizedVatRecord[],
   clientId: string,
   monthProjectId: string,
-  userId?: string
+  userId?: string,
+  files?: FileItem[],
+  options?: { clientName?: string; clientPin?: string; project?: MonthProject }
 ): ReconciliationIssue[] {
-  const task1Issues = validateInvoiceRecords(records, clientId, monthProjectId, userId);
+  let task1Issues: ReconciliationIssue[] = [];
+  if (files && files.length > 0) {
+    const { results } = runInvoiceValidationLoop(files, {
+      clientName: options?.clientName,
+      clientPin: options?.clientPin,
+      project: options?.project,
+    });
+    const failed = results.filter((r) => r.status === "failed");
+    task1Issues = mapFailedValidationsToIssues(failed, clientId, monthProjectId, userId);
+    // Order validation tiles first, then comparison issues
+  } else {
+    // Legacy fallback: fragmented validation (deprecated)
+    task1Issues = validateInvoiceRecords(records, clientId, monthProjectId, userId);
+  }
   const comparisonIssues = reconcileVatRecords(records, clientId, monthProjectId, userId);
   return [...task1Issues, ...comparisonIssues];
 }

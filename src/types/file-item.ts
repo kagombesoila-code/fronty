@@ -1,3 +1,8 @@
+import {
+  InvoiceValidationResult,
+  ValidationStatus,
+} from "./validation";
+
 export type FileCategory =
   | "bank_statements"
   | "invoices"
@@ -162,6 +167,10 @@ export interface FileItem {
   extractionData?: ETIMSInvoiceCanonical | Record<string, unknown>;
   extractedAt?: string;
   extractionError?: string;
+  // Phase 10 Validation Lifecycle Fields
+  validationStatus?: ValidationStatus;
+  validationResult?: InvoiceValidationResult;
+  validatedAt?: string;
 }
 
 export interface UploadFileInput {

@@ -8,7 +8,7 @@ This repository hosts the **frontend web application** for the accounting worksp
 │                   Next.js 16 (App Router)              │
 │        React 19 • Tailwind CSS v4 • Lucide Icons       │
 │        Two-Tab Workspace: [ Projects ]  [ Clients ]    │
-│        Quiet Progress Display (e.g. "1/10 extracted")   │
+│        Project Tabs: [ Documents ]  [ Tasks & Issues ] │
 └───────────────────────────┬────────────────────────────┘
                             │
                             ▼
@@ -24,12 +24,13 @@ This repository hosts the **frontend web application** for the accounting worksp
  │  - Instant Seeding        │   │  - Firebase Cloud Storage │
  └───────────────────────────┘   └─────────────┬─────────────┘
                                                │
-                                               ▼
-                                 ┌───────────────────────────┐
-                                 │ Document Extraction API   │
-                                 │ Kaunty Run App (Cloud Run)│
-                                 │ 1-by-1 sequential loop    │
-                                 └───────────────────────────┘
+                         ┌─────────────────────┴─────────────────────┐
+                         ▼                                           ▼
+           ┌───────────────────────────┐               ┌───────────────────────────┐
+           │ Document Extraction API   │               │ Invoice Validation Engine │
+           │ Kaunty Run App (Cloud Run)│──────────────▶│ Sales eTIMS & Purchase    │
+           │ 1-by-1 sequential loop    │               │ Schemas + Validation Loop │
+           └───────────────────────────┘               └───────────────────────────┘
 ```
 
 ---
@@ -46,8 +47,9 @@ This repository hosts the **frontend web application** for the accounting worksp
     * **Clients Page (`/clients`)**: `+ New Client`
     * **Client Detail Page (`/clients/[clientId]`)**: `+ New Project`
     * **Nested Project Page — `Documents` Tab (`/clients/[clientId]/months/[monthId]`)**: `+ New Documents`
-    * **Nested Project Page — `Tasks & Issues` Tab (`/clients/[clientId]/months/[monthId]`)**: `Run Reconciliation`
-  * **Lists & Deletion**: Uniform, single-column list rows for Clients, Projects, Documents, and Reconciliation Tasks/Issues, with quiet, accessible row actions.
+    * **Nested Project Page — `Tasks & Issues` Tab (`/clients/[clientId]/months/[monthId]`)**: `Run Reconciliation` (runs per-invoice validation loop + KRA reconciliation)
+  * **Lists & Deletion**: Uniform, single-column list rows/tiles for Clients, Projects, Documents, Failed Validation Invoices (with plain-language error messages), and Reconciliation Tasks/Issues, with quiet, accessible row actions.
+  * **Schema & Type Validation**: `zod` + declarative field/type rule specs (`src/lib/validation/`) for validating **Sales eTIMS Invoices** and **Purchase Invoices** and translating failures into plain, accountant-friendly messages.
   * **Spreadsheet Parsing**: `xlsx` (SheetJS) for client/server-side parsing of KRA prepopulated `.xlsx`, `.xlsm`, `.xls`, and `.csv` schedules into canonical VAT records.
   * **Icons**: `lucide-react` for file-type indicators (Images, PDFs, Macro Excel, Docs) and row delete/preview actions.
   * **Notifications**: `sonner` for concise toast feedback ("Client created", "Project created", "Documents added", "Item deleted").
@@ -70,7 +72,7 @@ users (Collection)
                 └── projects (Subcollection)
                      └── {projectId} (Document)
                           ├── documents (Subcollection)
-                          │    └── {docId} (Document: { name, url, storagePath, extractionData, ... })
+                          │    └── {docId} (Document: { name, url, storagePath, extractionData, validationStatus, validationResult, ... })
                           └── issues (Subcollection)
                                └── {issueId} (Document: { taskType, severity, direction, title, description, ... })
 ```
@@ -191,6 +193,10 @@ export interface FileItem {
   extractionData?: Record<string, unknown>; // Parsed result stored directly on the document
   extractedAt?: string;            // ISO timestamp of completion
   extractionError?: string;        // Error message if extraction failed
+  // Phase 10 Validation Lifecycle Fields
+  validationStatus?: ValidationStatus; // "idle" | "validating" | "passed" | "failed" | "skipped"
+  validationResult?: InvoiceValidationResult; // Structured per-invoice pass/fail + friendly reasons
+  validatedAt?: string;            // ISO timestamp of validation run
 }
 
 export interface UploadFileInput {
@@ -250,7 +256,119 @@ users/{userId}/projects/{projectId}/docs/{docId}_{sanitizedFileName}
 
 ---
 
-## 6. VAT Reconciliation Pipeline & `Tasks & Issues` Engine (`src/lib/reconciliation/`)
+## 6. Invoice Validation Engine (`src/lib/validation/` & `src/types/validation.ts`)
+
+Before cross-checking against KRA prepopulated Excel schedules, extracted PDF invoices pass through a standalone **Invoice Validation Engine** built with **Zod** (`zod`) and typed domain rule validators.
+
+### 6.1 Step 1: Validation Fields & Data Types by Invoice Kind
+
+The engine defines two distinct validation schemas so output tax rules (**Sales eTIMS Invoice**) and input tax claim rules (**Purchase Invoice**) are enforced accurately:
+
+#### A. Sales eTIMS Invoice (`sales_etims`) — Fields & Types
+| Field | Expected Type | Required? | Validation Rule & Friendly Failure Reason |
+| :--- | :--- | :--- | :--- |
+| `seller_name` | `string` | Required | Non-empty seller name. *"Seller name is missing on this sales invoice."* |
+| `seller_pin` | `kra_pin` (`string`) | Required | Matches `^[A-Z]\d{9}[A-Z]$`. *"Seller KRA PIN is missing or doesn't match the 11-character format (e.g., P051234567A)."* |
+| `cu_invoice_number` | `string` | Required | Non-empty eTIMS Control Unit invoice number. *"Missing eTIMS Control Unit (CU) invoice number."* |
+| `cu_serial_number` | `string` | Required | Non-empty eTIMS Control Unit serial number. *"Missing eTIMS Control Unit serial number."* |
+| `trader_invoice_number` | `string` | Required | Non-empty invoice number. *"Trader invoice number is missing."* |
+| `invoice_date` | `iso_date` (`YYYY-MM-DD`) | Required | Valid calendar date, not in the future. *"Invoice date is missing, invalid, or set in the future."* |
+| `buyer_pin` | `kra_pin \| null` | Conditional | Optional for B2C walk-in sales; if present (B2B), must match `^[A-Z]\d{9}[A-Z]$`. *"Buyer KRA PIN is not a valid 11-character KRA PIN."* |
+| `buyer_name` | `string \| null` | Conditional | Required whenever `buyer_pin` is provided. *"Buyer name is missing for a B2B sale with a Buyer PIN."* |
+| `qr_url` | `url \| null` | Optional | Valid URL string when present. *"eTIMS QR verification URL is invalid."* |
+| `currency` | `currency_code` (`string`) | Required | 3-letter ISO currency code (e.g., `"KES"`). *"Currency code is missing or invalid."* |
+| `vat_rate` | `"16%" \| "8%" \| "0%" \| "exempt"` | Required | Valid KRA VAT rate category. *"VAT rate could not be recognized (expected 16%, 8%, 0%, or Exempt)."* |
+| `total_taxable` | `number` | Required | Finite number; negative strictly for `credit_note`. *"Taxable amount is missing or invalid."* |
+| `total_tax` | `number` | Required | Finite number; `total_taxable × vat_rate ≈ total_tax` (`±1.00 KES`). *"VAT amount does not match the expected VAT rate on the taxable value."* |
+| `total_gross` | `number` | Required | Finite number; `total_taxable + total_tax ≈ total_gross` (`±1.00 KES`). *"Total invoice amount does not equal taxable amount plus VAT."* |
+
+#### B. Purchase Invoice (`purchase`) — Fields & Types
+| Field | Expected Type | Required? | Validation Rule & Friendly Failure Reason |
+| :--- | :--- | :--- | :--- |
+| `seller_name` | `string` | Required | Non-empty supplier/vendor name. *"Supplier name is missing on this purchase invoice."* |
+| `seller_pin` | `kra_pin` (`string`) | Required | Matches `^[A-Z]\d{9}[A-Z]$`. *"Supplier KRA PIN is missing or invalid (expected 11 characters like P051234567A)."* |
+| `buyer_name` | `string` | Required | Non-empty client/buyer name. *"Buyer name is missing — purchase invoices must identify the client."* |
+| `buyer_pin` | `kra_pin` (`string`) | Required | Matches `^[A-Z]\d{9}[A-Z]$`. *"Client (Buyer) KRA PIN is missing or invalid — required to claim input VAT."* |
+| `invoice_number` | `string` | Required | Non-empty supplier invoice number. *"Supplier invoice number is missing."* |
+| `cu_invoice_number` | `string` | Required | Non-empty supplier eTIMS CU invoice number. *"Missing supplier eTIMS Control Unit (CU) invoice number."* |
+| `invoice_date` | `iso_date` (`YYYY-MM-DD`) | Required | Valid calendar date, not in the future, and within the 6-month statutory input VAT claim window. *"Invoice date is missing, in the future, or older than the 6-month input VAT claim window."* |
+| `currency` | `currency_code` (`string`) | Required | 3-letter ISO currency code (e.g., `"KES"`). *"Currency code is missing or invalid."* |
+| `vat_rate` | `"16%" \| "8%" \| "0%" \| "exempt"` | Required | Valid KRA VAT rate category. *"VAT rate could not be recognized (expected 16%, 8%, 0%, or Exempt)."* |
+| `total_taxable` | `number` | Required | Finite number; negative strictly for `credit_note`. *"Taxable amount is missing or invalid."* |
+| `total_tax` | `number` | Required | Finite number; `total_taxable × vat_rate ≈ total_tax` (`±1.00 KES`). *"VAT amount does not match the expected VAT rate on the taxable value."* |
+| `total_gross` | `number` | Required | Finite number; `total_taxable + total_tax ≈ total_gross` (`±1.00 KES`). *"Total invoice amount does not equal taxable amount plus VAT."* |
+
+### 6.2 Validation Data Models (`src/types/validation.ts`)
+```typescript
+export type ValidationInvoiceKind = "sales_etims" | "purchase";
+
+export type ValidationStatus =
+  | "idle"
+  | "validating"
+  | "passed"
+  | "failed"
+  | "skipped";
+
+export type ValidationFieldType =
+  | "string"
+  | "number"
+  | "iso_date"
+  | "kra_pin"
+  | "vat_rate"
+  | "currency_code"
+  | "url";
+
+export interface FieldValidationFailure {
+  field: string;
+  expectedType: ValidationFieldType;
+  ruleCode: string;
+  userMessage: string; // Plain, non-technical explanation of what failed
+}
+
+export interface InvoiceValidationResult {
+  fileId: string;
+  fileName: string;
+  invoiceNumber?: string;
+  invoiceKind: ValidationInvoiceKind; // "sales_etims" | "purchase"
+  status: "passed" | "failed";
+  summaryMessage: string;             // Concise user-friendly reason (or "Passed all checks")
+  failures: FieldValidationFailure[];
+  validatedAt: string;
+}
+
+export interface InvoiceValidationCategoryStats {
+  total: number;
+  passed: number;
+  failed: number;
+  summaryText: string; // e.g., "Validated 30 sales eTIMS invoices · 1 with errors"
+}
+
+export interface ProjectValidationSummary {
+  totalEvaluated: number;
+  sales: InvoiceValidationCategoryStats;
+  purchases: InvoiceValidationCategoryStats;
+  passedInvoices: InvoiceValidationResult[];
+  failedInvoices: InvoiceValidationResult[]; // Rendered as error list tiles in Tasks & Issues
+}
+```
+
+### 6.3 Step 2 & 3: Sequential Validation Loop & `Tasks & Issues` Presentation
+1. **Sequential Loop Execution**:
+   * Automatically runs across extracted PDF documents (`extractionStatus === "completed"`) as extraction completes, and re-runs whenever the user clicks **`Run Reconciliation`** on the `Tasks & Issues` tab.
+   * For each invoice in the loop:
+     1. Determines `invoiceKind` (`"sales_etims"` vs. `"purchase"`) from seller/buyer identity relative to the client (with filename fallback).
+     2. Runs the corresponding Zod & arithmetic validator (`validateSalesEtimsInvoice` or `validatePurchaseInvoice`) plus cross-file duplicate checks.
+     3. Collects all field/type failures for that invoice into `failures[].userMessage` (so multiple errors on the same invoice appear together on a single list tile without technical jargon).
+     4. Persists `validationStatus` (`"passed"` | `"failed"`), `validationResult`, and `validatedAt` onto `users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`.
+2. **UI Output Inside `Tasks & Issues` Tab**:
+   * **Quiet Validation Summary Lines**: Displays concise per-type validation status lines at the top of `Tasks & Issues`, such as:
+     * `"Validated 30 sales eTIMS invoices · 1 with errors"`
+     * `"Validated 18 purchase invoices · All passed"`
+   * **Error Invoice List Tiles**: Passed invoices are summarized quietly in the count lines; each failed invoice renders as a clean, uniform list tile/row inside `Tasks & Issues` displaying its badge (`SALES ERROR` or `PURCHASE ERROR`), document/invoice title, all user-friendly error messages (`failures[].userMessage`), and a **`View`** action to preview the PDF.
+
+---
+
+## 7. VAT Reconciliation Pipeline & `Tasks & Issues` Engine (`src/lib/reconciliation/`)
 
 Once PDF invoices are extracted into `ETIMSInvoiceCanonical` payloads and the KRA prepopulated Excel workbook (`.xlsx`, `.xlsm`, `.xls`, `.csv`) is uploaded to the project, the reconciliation engine executes a 4-Task pipeline and populates the project's **`Tasks & Issues`** tab.
 
@@ -334,11 +452,12 @@ export interface ReconciliationIssue {
 
 ---
 
-## 7. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
+## 8. Service Abstraction Contract (`src/lib/services/accounting-service.ts`)
 
 The existing `IAccountingService` contract continues to power both `MockAccountingService` and `FirebaseAccountingService`:
 * **Clients**: `getClients()`, `getClientById(id)`, `createClient(input)`, `deleteClient(id)`
 * **Projects**: `getMonthProjects(clientId?)` (returns all projects for the **Projects** tab when `clientId` is omitted, or a single client's projects when `clientId` is passed), `getMonthProjectById(id)`, `createMonthProject(input)`, `deleteMonthProject(id)`
 * **Files**: `getFiles(clientId, projectId)` (returns the flat list of files in the project), `uploadFile(input, onProgress?)`, `deleteFile(fileId, clientId?, projectId?)`
 * **Extraction**: `extractDocument(fileId, clientId, projectId)` and batch runner `processProjectDocumentExtractions(clientId, projectId)` to run the sequential loop and update Firestore status.
+* **Invoice Validation Engine**: `validateDocument(fileId, clientId, projectId)` and sequential loop runner `validateProjectInvoices(clientId, projectId, onProgress?)` returning `ProjectValidationSummary` and persisting per-document `validationStatus` / `validationResult`.
 * **VAT Reconciliation & Issues**: `getProjectIssues(clientId, projectId)`, `runProjectReconciliation(clientId, projectId)`, and `updateIssueStatus(clientId, projectId, issueId, status)`.
