@@ -8,11 +8,12 @@ import {
   CheckCircle2,
   RotateCcw,
 } from "lucide-react";
-import { ReconciliationIssue } from "@/types";
+import { ReconciliationIssue, ProjectValidationSummary } from "@/types";
 
 interface ProjectTasksIssuesListProps {
   issues: ReconciliationIssue[];
   isLoading?: boolean;
+  validationSummary?: ProjectValidationSummary | null;
   onResolveToggle: (issue: ReconciliationIssue) => void;
   onPreviewPdf?: (fileId: string) => void;
   onRunReconciliation?: () => void;
@@ -21,6 +22,7 @@ interface ProjectTasksIssuesListProps {
 export function ProjectTasksIssuesList({
   issues,
   isLoading,
+  validationSummary,
   onResolveToggle,
   onPreviewPdf,
   onRunReconciliation,
@@ -57,7 +59,10 @@ export function ProjectTasksIssuesList({
     );
   }
 
-  if (issues.length === 0) {
+  const showValidationSummary = validationSummary && validationSummary.totalEvaluated > 0;
+  const hasIssues = issues.length > 0;
+
+  if (!hasIssues && !showValidationSummary) {
     return (
       <div className="rounded border border-zinc-200 bg-white p-12 text-center">
         <p className="text-sm font-medium text-zinc-900">
@@ -80,9 +85,37 @@ export function ProjectTasksIssuesList({
     );
   }
 
+  if (!hasIssues && showValidationSummary) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded border border-zinc-200 bg-white px-5 py-4">
+          <p className="text-sm text-zinc-700 tabular-nums">{validationSummary!.sales.summaryText}</p>
+          <p className="mt-1 text-sm text-zinc-700 tabular-nums">{validationSummary!.purchases.summaryText}</p>
+        </div>
+        <div className="rounded border border-zinc-200 bg-white p-8 text-center">
+          <p className="text-sm font-medium text-zinc-900">No open issues</p>
+          <p className="mt-1 text-sm text-zinc-500">All validated invoices passed and no KRA discrepancies were found.</p>
+          {onRunReconciliation && (
+            <button
+              type="button"
+              onClick={onRunReconciliation}
+              className="mt-4 inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800"
+            >
+              Run Reconciliation
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const getBadgeStyle = (badge: string) => {
     switch (badge) {
       case "INVALID":
+        return "border-red-200 bg-red-50 text-red-700";
+      case "SALES ERROR":
+        return "border-red-200 bg-red-50 text-red-700";
+      case "PURCHASE ERROR":
         return "border-red-200 bg-red-50 text-red-700";
       case "MISMATCH":
         return "border-amber-200 bg-amber-50 text-amber-700";
@@ -99,6 +132,14 @@ export function ProjectTasksIssuesList({
 
   return (
     <div className="space-y-4">
+      {/* Quiet Validation Summary Lines */}
+      {showValidationSummary && (
+        <div className="rounded border border-zinc-200 bg-white px-5 py-4">
+          <p className="text-sm text-zinc-700 tabular-nums">{validationSummary!.sales.summaryText}</p>
+          <p className="mt-1 text-sm text-zinc-700 tabular-nums">{validationSummary!.purchases.summaryText}</p>
+        </div>
+      )}
+
       {/* Quiet Status Filter Bar */}
       <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
         <div className="flex items-center gap-1">
@@ -197,6 +238,17 @@ export function ProjectTasksIssuesList({
                     <p className="text-xs text-zinc-600 leading-relaxed">
                       {issue.description}
                     </p>
+
+                    {issue.errorMessages && issue.errorMessages.length > 0 && (
+                      <ul className="mt-2 space-y-1">
+                        {issue.errorMessages.map((msg, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5 text-xs text-zinc-600 leading-relaxed">
+                            <span className="mt-1 inline-block h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
+                            <span>{msg}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
 
                   {/* Right Column: Variance & Action Buttons */}

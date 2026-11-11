@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   Client,
   CreateClientInput,
@@ -21,6 +22,12 @@ import {
   runFullVatReconciliationPipeline,
   NormalizedVatRecord,
 } from "@/lib/reconciliation";
+import {
+  validateSingleInvoice,
+  runInvoiceValidationLoop,
+  mapFailedValidationsToIssues,
+} from "@/lib/validation";
+import { ProjectValidationSummary } from "@/types";
 import {
   INITIAL_CLIENTS,
   INITIAL_MONTH_PROJECTS,
@@ -596,7 +603,140 @@ export class MockAccountingService implements IAccountingService {
 
     files[idx] = completedFile;
     this.saveFiles(files, uid);
-    return completedFile;
+
+    // Phase 10: Automatic post-extraction validation
+    try {
+      const validated = await this.validateDocument(fileId, clientId, monthProjectId, uid);
+      return validated;
+    } catch {
+      return completedFile;
+    }
+  }
+
+  async validateDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem> {
+    const uid = this.resolveUid(userId);
+    const files = this.loadFiles(uid);
+    const idx = files.findIndex((f) => f.id === fileId);
+    if (idx === -1) throw new Error(`File ${fileId} not found.`);
+    const file = files[idx];
+    if (file.extractionStatus !== "completed" || !file.extractionData) {
+      // Non-extracted PDFs get skipped validation
+      const skipped: FileItem = { ...file, validationStatus: file.validationStatus ?? "skipped" };
+      files[idx] = skipped;
+      this.saveFiles(files, uid);
+      return skipped;
+    }
+    const client = (await this.getClientById(clientId, uid)) ?? undefined;
+    const project = (await this.getMonthProjectById(monthProjectId, clientId, uid)) ?? undefined;
+    const result = validateSingleInvoice(file, {
+      clientName: client?.name,
+      clientPin: undefined,
+      project: project as any,
+    });
+    const updated: FileItem = {
+      ...file,
+      validationStatus: result.status,
+      validationResult: result,
+      validatedAt: result.validatedAt,
+    };
+    files[idx] = updated;
+    this.saveFiles(files, uid);
+
+    // Sync grouped validation issues for this project (preserve KRA issues & resolved states)
+    try {
+      const allProjectFiles = files.filter((f) => f.clientId === clientId && f.monthProjectId === monthProjectId);
+      const { summary, updatedFiles } = runInvoiceValidationLoop(allProjectFiles, {
+        clientName: client?.name,
+        project: project as any,
+      });
+      // Persist all file validations from loop (includes this file's peers)
+      const allFiles = this.loadFiles(uid);
+      for (const uf of updatedFiles) {
+        const i = allFiles.findIndex((f) => f.id === uf.id);
+        if (i !== -1) allFiles[i] = uf;
+      }
+      this.saveFiles(allFiles, uid);
+
+      const newValidationIssues = mapFailedValidationsToIssues(
+        summary.failedInvoices,
+        clientId,
+        monthProjectId,
+        uid
+      );
+      const existing = this.loadIssues(uid).filter(
+        (i) => i.clientId === clientId && i.monthProjectId === monthProjectId
+      );
+      const preservedStatus = new Map(existing.map((e) => [e.id, e.status]));
+      for (const ni of newValidationIssues) {
+        const prev = preservedStatus.get(ni.id);
+        if (prev === "resolved" || prev === "ignored") ni.status = prev;
+      }
+      const nonValidation = existing.filter((i) => i.taskType !== "validation");
+      const merged = [...newValidationIssues, ...nonValidation];
+      // Remove old issues for this project, keep others
+      const others = this.loadIssues(uid).filter(
+        (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
+      );
+      this.saveIssues([...merged, ...others], uid);
+    } catch {
+      // Non-fatal
+    }
+    return updated;
+  }
+
+  async validateProjectInvoices(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<ProjectValidationSummary> {
+    await simulateLatency(20, 80);
+    const uid = this.resolveUid(userId);
+    const files = this.loadFiles(uid).filter((f) => f.clientId === clientId && f.monthProjectId === monthProjectId);
+    const client = (await this.getClientById(clientId, uid)) ?? undefined;
+    const project = (await this.getMonthProjectById(monthProjectId, clientId, uid)) ?? undefined;
+
+    const { summary, updatedFiles } = runInvoiceValidationLoop(files, {
+      clientName: client?.name,
+      project: project as any,
+    });
+    // Persist all updated files
+    const all = this.loadFiles(uid);
+    for (const uf of updatedFiles) {
+      const i = all.findIndex((f) => f.id === uf.id);
+      if (i !== -1) all[i] = uf;
+      onFileUpdated?.(uf);
+    }
+    this.saveFiles(all, uid);
+
+    // Sync validation issues (preserve KRA issues)
+    const newValidationIssues = mapFailedValidationsToIssues(
+      summary.failedInvoices,
+      clientId,
+      monthProjectId,
+      uid
+    );
+    const existing = this.loadIssues(uid).filter(
+      (i) => i.clientId === clientId && i.monthProjectId === monthProjectId
+    );
+    const preserved = new Map(existing.map((e) => [e.id, e.status]));
+    for (const ni of newValidationIssues) {
+      const p = preserved.get(ni.id);
+      if (p === "resolved" || p === "ignored") ni.status = p;
+    }
+    const nonValidation = existing.filter((i) => i.taskType !== "validation");
+    const merged = [...newValidationIssues, ...nonValidation];
+    const others = this.loadIssues(uid).filter(
+      (i) => !(i.clientId === clientId && i.monthProjectId === monthProjectId)
+    );
+    this.saveIssues([...merged, ...others], uid);
+
+    return summary;
   }
 
   async processProjectDocumentExtractions(
@@ -670,6 +810,19 @@ export class MockAccountingService implements IAccountingService {
     const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
     const client = await this.getClientById(clientId, uid);
     const clientName = client?.name;
+    const project = await this.getMonthProjectById(monthProjectId, clientId, uid);
+
+    // Phase 10: Run validation loop and persist per-document validation fields
+    const { updatedFiles } = runInvoiceValidationLoop(files, {
+      clientName,
+      project: project as any,
+    });
+    const allFiles = this.loadFiles(uid);
+    for (const uf of updatedFiles) {
+      const i = allFiles.findIndex((f) => f.id === uf.id);
+      if (i !== -1) allFiles[i] = uf;
+    }
+    this.saveFiles(allFiles, uid);
 
     const pdfRecords: NormalizedVatRecord[] = [];
     for (const f of files) {
@@ -694,8 +847,20 @@ export class MockAccountingService implements IAccountingService {
       allRecords,
       clientId,
       monthProjectId,
-      uid
+      uid,
+      updatedFiles, // use validated files for unified pipeline
+      { clientName, project: (project as unknown as undefined) }
     );
+
+    // Preserve resolved/ignored states where possible (by deterministic id)
+    const existingIssues = this.loadIssues(uid).filter(
+      (i) => i.clientId === clientId && i.monthProjectId === monthProjectId
+    );
+    const statusMap = new Map(existingIssues.map((e) => [e.id, e.status]));
+    for (const ni of newIssues) {
+      const prev = statusMap.get(ni.id);
+      if (prev === "resolved" || prev === "ignored") ni.status = prev;
+    }
 
     // Save issues to mock store (replacing previous issues for this project)
     const existing = this.loadIssues(uid).filter(

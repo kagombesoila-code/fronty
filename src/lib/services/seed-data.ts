@@ -1,4 +1,6 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Client, MonthProject, FileItem, ETIMSInvoiceCanonical } from "@/types";
+import { validateSingleInvoice } from "@/lib/validation";
 
 export const SAMPLE_EXTRACTION_DATA_1: ETIMSInvoiceCanonical = {
   seller_name: "Acme Industrial Supplies Ltd",
@@ -8,7 +10,7 @@ export const SAMPLE_EXTRACTION_DATA_1: ETIMSInvoiceCanonical = {
   buyer_pin: "P059998881A",
   trader_invoice_number: "INV-1049",
   cu_serial_number: "KRAMW01202688412",
-  cu_invoice_number: null,
+  cu_invoice_number: "0110498821",
   qr_url: "https://itax.kra.go.ke/KRA-Portal/invoiceVerification?cu=0110498821",
   invoice_date: "2026-10-14",
   invoice_datetime: "2026-10-14T09:30:00+03:00",
@@ -124,6 +126,101 @@ export const SAMPLE_EXTRACTION_DATA_4: ETIMSInvoiceCanonical = {
     },
   ],
   matching_key: "P058899001B:INV-7734:2026-10-22",
+};
+
+export const SAMPLE_SALES_VALID_B2B: ETIMSInvoiceCanonical = {
+  seller_name: "Acme Logistics LLC",
+  seller_pin: "P059998881A",
+  buyer_name: "BrightWave Technologies Inc.",
+  buyer_pin: "P051999888A",
+  trader_invoice_number: "SALES-2026-001",
+  cu_serial_number: "KRAMW01202630121",
+  cu_invoice_number: "0112001501",
+  qr_url: "https://itax.kra.go.ke/KRA-Portal/invoiceVerification?cu=0112001501",
+  invoice_date: "2026-10-12",
+  invoice_datetime: "2026-10-12T10:00:00+03:00",
+  total_gross: 58000,
+  total_taxable: 50000,
+  total_tax: 8000,
+  currency: "KES",
+  items: [
+    { description: "Freight Services", quantity: 1, unit_price: 50000, total_amount: 58000, tax_rate: "16%" },
+  ],
+  tax_breakdown: [{ tax_rate_label: "16%", taxable_amount: 50000, tax_amount: 8000 }],
+  matching_key: "P059998881A:SALES-2026-001:2026-10-12",
+};
+
+export const SAMPLE_SALES_FAILED: ETIMSInvoiceCanonical = {
+  seller_name: "Acme Logistics LLC",
+  seller_pin: "P059998881A",
+  buyer_name: "Summit Peak Advisory",
+  buyer_pin: "P051888777B",
+  trader_invoice_number: "SALES-2026-002",
+  cu_serial_number: null,
+  cu_invoice_number: "0112001502",
+  qr_url: "not-a-url",
+  invoice_date: "2026-10-15",
+  total_gross: 114500,
+  total_taxable: 100000,
+  total_tax: 14500,
+  currency: "KES",
+  items: [{ description: "Consulting Fees", quantity: 1, unit_price: 100000, total_amount: 114500, tax_rate: "16%" }],
+  tax_breakdown: [{ tax_rate_label: "16%", taxable_amount: 100000, tax_amount: 14500 }],
+  matching_key: "P059998881A:SALES-2026-002:2026-10-15",
+};
+
+export const SAMPLE_SALES_B2C: ETIMSInvoiceCanonical = {
+  seller_name: "Acme Logistics LLC",
+  seller_pin: "P059998881A",
+  buyer_name: null,
+  buyer_pin: null,
+  trader_invoice_number: "SALES-B2C-009",
+  cu_serial_number: "KRAMW01202640010",
+  cu_invoice_number: "0114001009",
+  qr_url: null,
+  invoice_date: "2026-10-05",
+  total_gross: 29000,
+  total_taxable: 25000,
+  total_tax: 4000,
+  currency: "KES",
+  items: [{ description: "Walk-in Sale", quantity: 1, unit_price: 25000, total_amount: 29000, tax_rate: "16%" }],
+  tax_breakdown: [{ tax_rate_label: "16%", taxable_amount: 25000, tax_amount: 4000 }],
+  matching_key: "P059998881A:SALES-B2C-009:2026-10-05",
+};
+
+export const SAMPLE_PURCHASE_VALID: ETIMSInvoiceCanonical = {
+  seller_name: "Acme Industrial Supplies Ltd",
+  seller_pin: "P051234567Z",
+  buyer_name: "Acme Logistics LLC",
+  buyer_pin: "P059998881A",
+  trader_invoice_number: "INV-PURCH-1050",
+  cu_serial_number: "KRAMW01202688413",
+  cu_invoice_number: "0110498822",
+  invoice_date: "2026-10-14",
+  total_gross: 116000,
+  total_taxable: 100000,
+  total_tax: 16000,
+  currency: "KES",
+  items: [{ description: "Freight & Customs Handling", quantity: 1, unit_price: 100000, total_amount: 116000, tax_rate: "16%" }],
+  tax_breakdown: [{ tax_rate_label: "16%", taxable_amount: 100000, tax_amount: 16000 }],
+  matching_key: "P051234567Z:0110498822:2026-10-14",
+};
+
+export const SAMPLE_PURCHASE_EXPIRED: ETIMSInvoiceCanonical = {
+  seller_name: "Safari Telecom Ltd",
+  seller_pin: "P051122334K",
+  buyer_name: "Acme Logistics LLC",
+  buyer_pin: "P059998881A",
+  trader_invoice_number: "INV-OLD-2025",
+  cu_invoice_number: "0118821004",
+  invoice_date: "2026-03-01",
+  total_gross: 116000,
+  total_taxable: 100000,
+  total_tax: 16000,
+  currency: "KES",
+  items: [{ description: "Fiber", quantity: 1, unit_price: 100000, total_amount: 116000, tax_rate: "16%" }],
+  tax_breakdown: [{ tax_rate_label: "16%", taxable_amount: 100000, tax_amount: 16000 }],
+  matching_key: "P051122334K:INV-OLD-2025:2026-03-01",
 };
 
 export const INITIAL_CLIENTS: Client[] = [
@@ -305,6 +402,91 @@ export const INITIAL_FILES: FileItem[] = [
     extractionData: SAMPLE_EXTRACTION_DATA_4,
   },
   {
+    id: "file-seed-pdf-sales-valid",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Sales_Invoice_SALES-2026-001.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Sales_Invoice_SALES-2026-001.pdf",
+    category: "invoices",
+    sizeBytes: 520000,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:50:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:50:04.000Z",
+    extractionData: SAMPLE_SALES_VALID_B2B,
+  },
+  {
+    id: "file-seed-pdf-sales-b2c",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Sales_Billing_B2C-009.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Sales_Billing_B2C-009.pdf",
+    category: "invoices",
+    sizeBytes: 340000,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:52:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:52:04.000Z",
+    extractionData: SAMPLE_SALES_B2C,
+  },
+  {
+    id: "file-seed-pdf-sales-failed",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Sales_Invoice_SALES-2026-002.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Sales_Invoice_SALES-2026-002.pdf",
+    category: "invoices",
+    sizeBytes: 500000,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:55:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:55:04.000Z",
+    extractionData: SAMPLE_SALES_FAILED,
+  },
+  {
+    id: "file-seed-purchase-valid",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Purchase_Invoice_INV-1049_Valid.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Purchase_Invoice_INV-1049_Valid.pdf",
+    category: "invoices",
+    sizeBytes: 860000,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:46:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:46:04.000Z",
+    extractionData: SAMPLE_PURCHASE_VALID,
+  },
+  {
+    id: "file-seed-purchase-expired",
+    clientId: "client-acme",
+    monthProjectId: "mp-acme-oct-2026",
+    name: "Purchase_Supplier_INV-OLD-2025.pdf",
+    url: "#",
+    downloadUrl: "#",
+    storagePath: "users/seed/projects/mp-acme-oct-2026/docs/Purchase_Supplier_INV-OLD-2025.pdf",
+    category: "invoices",
+    sizeBytes: 700000,
+    mimeType: "application/pdf",
+    uploadedBy: "Lead CPA",
+    uploadedAt: "2026-11-03T11:57:00.000Z",
+    extractionStatus: "completed",
+    extractedAt: "2026-11-03T11:57:04.000Z",
+    extractionData: SAMPLE_PURCHASE_EXPIRED,
+  },
+  {
     id: "file-seed-pdf-pending",
     clientId: "client-acme",
     monthProjectId: "mp-acme-oct-2026",
@@ -335,3 +517,24 @@ export const INITIAL_FILES: FileItem[] = [
     extractionStatus: "skipped",
   },
 ];
+
+// Enrich all extracted PDFs with deterministic validation results for immediate Tasks & Issues demo
+(function enrichSeedValidation() {
+  const projectForClient = (file: FileItem) => INITIAL_MONTH_PROJECTS.find((p) => p.id === file.monthProjectId);
+  const clientForFile = (file: FileItem) => INITIAL_CLIENTS.find((c) => c.id === file.clientId);
+  for (const file of INITIAL_FILES) {
+    if (file.extractionStatus === "completed" && file.extractionData) {
+      const project = projectForClient(file);
+      const client = clientForFile(file);
+      const result = validateSingleInvoice(file, {
+        clientName: client?.name,
+        project: project as any,
+      });
+      file.validationStatus = result.status;
+      file.validationResult = result;
+      file.validatedAt = result.validatedAt;
+    } else if (file.extractionStatus === "skipped" || file.extractionStatus === "pending") {
+      file.validationStatus = "skipped";
+    }
+  }
+})();

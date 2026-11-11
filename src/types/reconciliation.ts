@@ -55,6 +55,7 @@ export interface ReconciliationIssue {
   invoiceFileName?: string;
   excelFileId?: string; // Linked KRA Excel FileItem ID
   excelFileName?: string;
+  errorMessages?: string[]; // List of plain-language error messages for failed validation invoices
   comparisons?: ReconciliationComparisonDetail[];
   createdAt: string;
   updatedAt?: string;

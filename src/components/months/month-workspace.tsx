@@ -13,6 +13,7 @@ import { UploadFilesModal } from "@/components/files/upload-files-modal";
 import { FilePreviewModal } from "@/components/files/file-preview-modal";
 import { DeleteFileModal } from "@/components/files/delete-file-modal";
 import { ProjectTasksIssuesList } from "@/components/files/project-tasks-issues-list";
+import { buildProjectValidationSummary } from "@/lib/validation";
 
 interface MonthWorkspaceProps {
   clientId: string;
@@ -63,6 +64,17 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     [issues]
   );
 
+  const validationSummary = useMemo(() => {
+    const validatedResults = files
+      .filter((f) => f.validationResult)
+      .map((f) => f.validationResult!);
+    if (validatedResults.length === 0) {
+      // No validated invoices yet
+      return null;
+    }
+    return buildProjectValidationSummary(validatedResults);
+  }, [files]);
+
   // Load project's files (flat list) and auto-resume pending PDF extractions
   useEffect(() => {
     if (!client || !monthProject) return;
@@ -90,6 +102,10 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
                   setFiles((prev) =>
                     prev.map((f) => (f.id === updated.id ? updated : f))
                   );
+                  // Refresh issues live as validation completes
+                  void getProjectIssues(client.id, monthProject.id).then((fresh) => {
+                    if (!isCancelled) setIssues(fresh);
+                  }).catch(() => {});
                 }
               }
             );
@@ -106,7 +122,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return () => {
       isCancelled = true;
     };
-  }, [client, monthProject, getFiles, processProjectDocumentExtractions]);
+  }, [client, monthProject, getFiles, processProjectDocumentExtractions, getProjectIssues]);
 
   // Load project issues
   useEffect(() => {
@@ -137,11 +153,12 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
             setFiles((prev) =>
               prev.map((f) => (f.id === updated.id ? updated : f))
             );
+            void getProjectIssues(client.id, monthProject.id).then(setIssues).catch(() => {});
           }
         );
       }
     },
-    [client, monthProject, processProjectDocumentExtractions]
+    [client, monthProject, processProjectDocumentExtractions, getProjectIssues]
   );
 
   const handleDeleteFile = async (file: FileItem) => {
@@ -411,6 +428,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         <ProjectTasksIssuesList
           issues={issues}
           isLoading={isReconciling}
+          validationSummary={validationSummary}
           onResolveToggle={handleResolveToggle}
           onPreviewPdf={handlePreviewIssuePdf}
           onRunReconciliation={handleRunReconciliation}

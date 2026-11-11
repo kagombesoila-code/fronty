@@ -17,13 +17,16 @@ This constitution governs all product, UX, and engineering decisions for the wor
      * **Client View (`/clients/[clientId]`)**: Lists that client's projects. Single primary CTA: **`+ New Project`**. Each project row includes an option to delete the project.
      * **Nested Project View (`/clients/[clientId]/months/[monthId]`)**: Features two clean workspace tabs—**`Documents`** and **`Tasks & Issues`**:
        * **`Documents` Tab**: Lists that project's documents/files. Single primary CTA: **`+ New Documents`**. Each document row includes an option to delete the file.
-       * **`Tasks & Issues` Tab**: Lists validation findings, field discrepancies, and missing-record issues produced by the VAT reconciliation pipeline between extracted PDF invoices and the KRA prepopulated Excel workbook. Single primary CTA: **`Run Reconciliation`** (alongside automatic evaluation as files finish extracting).
+       * **`Tasks & Issues` Tab**: Houses both the **Invoice Validation Engine** output and **VAT Reconciliation** findings in one unified view:
+         * **Quiet Validation Summary Lines**: Displays simple, scannable validation status lines by invoice kind (e.g., *"Validated 30 sales eTIMS invoices · 1 error"* and *"Validated 18 purchase invoices · All passed"*).
+         * **Uniform Error & Issue List Rows**: For any invoice that fails validation, renders a clean list row/tile showing the invoice and its simple, user-friendly error message(s), followed by cross-source KRA Excel discrepancies and missing-record issues.
+         * **Single Primary CTA**: **`Run Checks`** / **`Run Reconciliation`** (alongside automatic validation and evaluation as files finish extracting).
      * **File View / Preview**: Opening a file displays a clean preview of that document (Images, PDFs, Excel / Macro-enabled Excel `.xlsm`/`.xlsx`, and Word Docs `.doc`/`.docx`).
-4. **Quiet Document Extraction & Actionable Reconciliation (Anti-Clutter Principle)**:
-   * PDF files (`.pdf`) represent sales and purchase invoices and undergo automated background extraction.
+4. **Quiet Document Extraction, Plain-Language Validation & Actionable Reconciliation (Anti-Clutter Principle)**:
+   * PDF files (`.pdf`) represent sales and purchase invoices and undergo automated background extraction followed immediately by a per-invoice validation loop.
    * Excel files (`.xlsx`, `.xlsm`, `.xls`, `.csv`) represent KRA prepopulated VAT schedules / macro workbooks and are parsed locally/server-side into canonical comparison records rather than sent to the PDF extraction API.
-   * No manual document classification tagging or category forms are required—format determines role (`.pdf` = invoice to extract; `.xlsx`/`.xlsm`/`.csv` = prepopulated KRA workbook to parse and reconcile).
-   * **Do not expose raw extracted JSON dumps** in the `Documents` list. Keep the `Documents` tab calm with a subtle extraction progress indicator (`1/10 extracted`), and surface only **actionable validation errors, discrepancies, and missing-record tasks** inside the dedicated **`Tasks & Issues`** tab.
+   * No manual document classification tagging or category forms are required—format determines role (`.pdf` = invoice to extract and validate; `.xlsx`/`.xlsm`/`.csv` = prepopulated KRA workbook to parse and reconcile).
+   * **Do not expose raw extracted JSON dumps or developer stack traces**: Keep the `Documents` tab calm with a subtle extraction progress indicator (`1/10 extracted`), and surface validation counts (e.g., *"Validated 30 sales invoices"*), failed invoice list tiles with plain-language error messages, and KRA reconciliation discrepancies cleanly inside the **`Tasks & Issues`** tab.
 
 ---
 
@@ -80,16 +83,26 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
    * **Colocated Persistence**: The extracted payload is stored directly in the same Firestore document path (`users/{userId}/clients/{clientId}/projects/{projectId}/documents/{docId}`) alongside the document metadata.
    * **No Raw Data Display**: Extracted data is purposefully hidden from the `Documents` list view to prevent interface bloat.
    * **Subtle Progress Cue**: Display only a clean, minimal counter (e.g., `1/10 extracted`) in the project header/toolbar so the accountant knows progress without visual noise.
-5. **VAT Reconciliation Pipeline & Project `Tasks & Issues` Tab**:
-   * Inside every project (`/clients/[clientId]/months/[monthId]`), the workspace provides two quiet sub-tabs: **`Documents`** and **`Tasks & Issues`**.
+5. **Invoice Validation Engine (Integrated into `Tasks & Issues` Tab)**:
+   * Every extracted PDF invoice is verified by a dedicated **Invoice Validation Engine** governed by a strict two-stage design and surfaced directly inside the project's **`Tasks & Issues`** tab:
+   * **Stage 1 — Explicit Validation Fields & Types by Invoice Kind**:
+     * **Sales eTIMS Invoice (`sales_etims`)**: Validates required output-tax fields and types—`seller_name` (`string`), `seller_pin` (`kra_pin` matching `^[A-Z]\d{9}[A-Z]$`), mandatory eTIMS Control Unit identifiers (`cu_invoice_number` and `cu_serial_number` as `string`), `trader_invoice_number` (`string`), `invoice_date` (`iso_date`, not in the future), conditional B2B `buyer_pin` (`kra_pin`) and `buyer_name` (`string` when `buyer_pin` is present), optional `qr_url` (`url`), `currency` (`currency_code`), valid KRA `vat_rate` (`16%`, `8%`, `0%`, `exempt`), numeric `total_taxable`, `total_tax`, and `total_gross` (negative strictly for credit notes), and `±1.00 KES` arithmetic consistency.
+     * **Purchase Invoice (`purchase`)**: Validates required input-VAT claim fields and types—supplier `seller_name` (`string`) and `seller_pin` (`kra_pin`), mandatory client `buyer_name` (`string`) and `buyer_pin` (`kra_pin` required on tax invoices to claim input VAT), supplier `invoice_number` and eTIMS `cu_invoice_number` (`string`), `invoice_date` (`iso_date`, not in the future and within the 6-month statutory input VAT claim window), `currency` (`currency_code`), valid KRA `vat_rate` (`16%`, `8%`, `0%`, `exempt`), numeric amounts, and `±1.00 KES` arithmetic consistency.
+   * **Stage 2 — Per-Invoice Validation Loop & Colocated Persistence**:
+     * Once invoices are extracted, a sequential loop iterates through each invoice, classifies it as `sales_etims` or `purchase`, validates all required fields, types, arithmetic rules, and cross-file duplicates without mutating invoice figures, and saves `validationStatus` (`passed` | `failed`) and `validationResult` directly on the same Firestore document.
+   * **Plain-Language Presentation inside `Tasks & Issues` (Quiet Summary + Error List Tiles)**:
+     * **Simple Validation Summary Lines**: At the top of `Tasks & Issues`, displays concise status lines per invoice category—for example, *"Validated 30 sales invoices · 1 error"* and *"Validated 18 purchase invoices · All passed"* (never bloated multi-card KPI dashboards).
+     * **Error Invoice List Tiles / Rows**: Passed invoices stay quietly counted in the summary line without cluttering the list; each invoice with one or more errors renders as a uniform list row/tile showing the invoice type badge (`Sales eTIMS` or `Purchase`), invoice/file name, all plain-language error messages explaining why it failed (zero regexes, field keys, or raw schema errors), and a direct `[View]` action to preview the PDF.
+6. **VAT Reconciliation Pipeline & Project `Tasks & Issues` Tab**:
+   * Inside every project (`/clients/[clientId]/months/[monthId]`), the workspace maintains strictly two quiet sub-tabs: **`Documents`** and **`Tasks & Issues`**.
    * **Unified Normalization Schema (Step 0)**: Both extracted `.pdf` invoices and parsed KRA prepopulated `.xlsx`/`.xlsm`/`.csv` records are normalized into a single canonical VAT record structure—strictly separated by `direction` (`sales` vs. `purchases`, never mixed):
      `direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type (invoice | credit_note)`
    * **Four-Task Reconciliation Pipeline**:
-     1. **Task 1 — Invoice Data & Rule Validation**: Checks each extracted invoice for valid KRA PIN format (`^[A-Z]\d{9}[A-Z]$`), valid return-period date, numeric amounts (negative only for credit notes), valid VAT rate category (`16%`, `8%`, `0%`, `exempt`), arithmetic consistency (`taxable × rate ≈ vat` and `taxable + vat ≈ total` within `±1 KES`), required eTIMS fields, and duplicate invoices. Never silently mutates an invoice; flags a discrete issue row per failed rule.
+     1. **Task 1 — Invoice Data & Rule Validation**: Powered directly by the Invoice Validation Engine (`sales_etims` and `purchase` schemas, arithmetic rules, and duplicate checks), displaying the validated counts per invoice type and rendering one clean error list tile per failed invoice with its user-friendly error message(s).
      2. **Task 2 — Field-by-Field Discrepancy Matching**: Joins normalized invoices and KRA Excel records on `direction + counterparty_pin + normalized_invoice_no` and compares `invoice_date`, `taxable_value`, `vat_amount`, `total` (within `±1 KES`), and `vat_rate`. Pairs with differences generate an actionable discrepancy issue detailing which fields differ and by how much.
      3. **Task 3 — Missing Invoices (In KRA Excel, Not in Uploaded Invoices)**: Identifies `right_only` records from the outer join (after running a fallback probable-match pass on `direction + counterparty_pin + invoice_date + total ± 1 KES` to catch formatting differences in invoice numbers). Flags missing supporting invoice documents.
      4. **Task 4 — Unreported in KRA (In Uploaded Invoices, Not in KRA Excel)**: Identifies `left_only` records from the outer join after the fallback pass, flagging uploaded invoices missing from the KRA prepopulated return.
-   * **Uniform List Presentation**: In the `Tasks & Issues` tab, every flagged validation error, field discrepancy, probable match, or missing record is rendered as a clean, uniform list row (never bloated KPI cards) with a clear issue badge, concise description, tabular-numeral variance, and a direct action to preview the source document or mark resolved.
+   * **Uniform List Presentation**: In the `Tasks & Issues` tab, every failed validation invoice tile, field discrepancy, probable match, or missing record is rendered as a clean, uniform list row (never bloated KPI cards) with a clear issue badge, concise description, tabular-numeral variance, and a direct action to preview the source document or mark resolved.
 
 ---
 
@@ -178,12 +191,17 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
 |  Tax Filing · Oct 2026                 [ 2/3 extracted ]   [ Run Reconciliation ] |
 |                                                                                   |
 |  [ Documents (4) ]   [ Tasks & Issues (3) ]                                       |
+|                                                                                   |
+|  Validated 30 sales eTIMS invoices · 1 with errors                                |
+|  Validated 18 purchase invoices · All passed                                      |
 |  -------------------------------------------------------------------------------  |
-|  [MISMATCH]  INV-1049 · P051234567A          VAT differs by KES 1,200   [View] -> |
+|  [SALES ERROR]  Client_Billing_092026.pdf                                [View] ->|
+|                 • Missing eTIMS Control Unit (CU) serial number                   |
+|                 • VAT amount does not match 16% of taxable value                  |
 |  -------------------------------------------------------------------------------  |
-|  [MISSING]   CU-01109921 · P059876543B       In KRA, missing PDF        [Open] -> |
+|  [MISMATCH]     INV-1049 · P051234567A       VAT differs by KES 1,200    [View] ->|
 |  -------------------------------------------------------------------------------  |
-|  [INVALID]   Office_Supplies_Receipt.pdf     Invalid buyer PIN format   [View] -> |
+|  [MISSING PDF]  CU-01109921 · P059876543B    In KRA, missing PDF         [Open] ->|
 |  -------------------------------------------------------------------------------  |
 +-----------------------------------------------------------------------------------+
 ```

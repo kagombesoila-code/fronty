@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   collection,
   doc,
@@ -41,6 +42,11 @@ import {
   runFullVatReconciliationPipeline,
   NormalizedVatRecord,
 } from "@/lib/reconciliation";
+import {
+  validateSingleInvoice,
+  runInvoiceValidationLoop,
+  mapFailedValidationsToIssues,
+} from "@/lib/validation";
 import { IAccountingService } from "./accounting-service";
 import { MockAccountingService } from "./mock-accounting-service";
 
@@ -836,7 +842,13 @@ export class FirebaseAccountingService implements IAccountingService {
         .extractDocument(fileId, clientId, monthProjectId, uid)
         .catch(() => {});
 
-      return updated;
+      // Phase 10: Automatic post-extraction validation
+      try {
+        const validated = await this.validateDocument(fileId, clientId, monthProjectId, uid);
+        return validated;
+      } catch {
+        return updated;
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Extraction failed";
       await updateDoc(fileRef, {
@@ -898,6 +910,149 @@ export class FirebaseAccountingService implements IAccountingService {
     }
   }
 
+  // --- Phase 10 Invoice Validation Engine Methods ---
+
+  async validateDocument(
+    fileId: string,
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<FileItem> {
+    const uid = this.resolveUserId(userId);
+    const fileRef = doc(db, "users", uid, "clients", clientId, "projects", monthProjectId, "documents", fileId);
+    const snap = await getDoc(fileRef);
+    if (!snap.exists()) {
+      return this.fallbackService.validateDocument(fileId, clientId, monthProjectId, uid);
+    }
+    const fileData = snap.data() as FileItem;
+    if (fileData.extractionStatus !== "completed" || !fileData.extractionData) {
+      const skipped: FileItem = { ...fileData, validationStatus: fileData.validationStatus ?? "skipped" };
+      await updateDoc(fileRef, { validationStatus: skipped.validationStatus }).catch(() => {});
+      return skipped;
+    }
+
+    const client = await this.getClientById(clientId, uid).catch(() => null);
+    const project = await this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null);
+    const result = validateSingleInvoice(fileData, {
+      clientName: client?.name,
+      project: project as any,
+    });
+
+    const updated: FileItem = {
+      ...fileData,
+      validationStatus: result.status,
+      validationResult: result,
+      validatedAt: result.validatedAt,
+    };
+
+    await updateDoc(fileRef, {
+      validationStatus: result.status,
+      validationResult: result,
+      validatedAt: result.validatedAt,
+    }).catch(() => {});
+
+    // Sync validation issues for project (preserve KRA issues & resolved states)
+    try {
+      const allFiles = await this.getFiles(clientId, monthProjectId, undefined, uid);
+      const { summary, updatedFiles } = runInvoiceValidationLoop(allFiles, {
+        clientName: client?.name,
+        project: project as any,
+      });
+      // Persist all file validations
+      const docsRef = this.getUserDocumentsRef(uid, clientId, monthProjectId);
+      for (const uf of updatedFiles) {
+        const ref = doc(docsRef, uf.id);
+        await updateDoc(ref, {
+          validationStatus: uf.validationStatus,
+          validationResult: uf.validationResult,
+          validatedAt: uf.validatedAt,
+        }).catch(() => {});
+      }
+
+      const newValidationIssues = mapFailedValidationsToIssues(summary.failedInvoices, clientId, monthProjectId, uid);
+      const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
+      const existingSnaps = await getDocs(issuesRef);
+      const existingIssues = existingSnaps.docs.map((d) => d.data() as ReconciliationIssue);
+      const statusMap = new Map(existingIssues.map((e) => [e.id, e.status]));
+      for (const ni of newValidationIssues) {
+        const p = statusMap.get(ni.id);
+        if (p === "resolved" || p === "ignored") ni.status = p;
+      }
+      // Delete old validation issues
+      for (const d of existingSnaps.docs) {
+        const data = d.data() as ReconciliationIssue;
+        if (data.taskType === "validation") {
+          await deleteDoc(d.ref).catch(() => {});
+        }
+      }
+      // Add new validation issues
+      for (const ni of newValidationIssues) {
+        const ref = doc(issuesRef, ni.id);
+        await setDoc(ref, ni).catch(() => {});
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    void this.fallbackService.validateDocument(fileId, clientId, monthProjectId, uid).catch(() => {});
+    return updated;
+  }
+
+  async validateProjectInvoices(
+    clientId: string,
+    monthProjectId: string,
+    onFileUpdated?: (file: FileItem) => void,
+    userId?: string
+  ): Promise<import("@/types").ProjectValidationSummary> {
+    const uid = this.resolveUserId(userId);
+    try {
+      const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
+      const client = await this.getClientById(clientId, uid).catch(() => null);
+      const project = await this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null);
+
+      const { summary, updatedFiles } = runInvoiceValidationLoop(files, {
+        clientName: client?.name,
+        project: project as any,
+      });
+
+      const docsRef = this.getUserDocumentsRef(uid, clientId, monthProjectId);
+      for (const uf of updatedFiles) {
+        const ref = doc(docsRef, uf.id);
+        await updateDoc(ref, {
+          validationStatus: uf.validationStatus,
+          validationResult: uf.validationResult,
+          validatedAt: uf.validatedAt,
+        }).catch(() => {});
+        onFileUpdated?.(uf);
+      }
+
+      const newValidationIssues = mapFailedValidationsToIssues(summary.failedInvoices, clientId, monthProjectId, uid);
+      const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
+      const existingSnaps = await getDocs(issuesRef);
+      const existingIssues = existingSnaps.docs.map((d) => d.data() as ReconciliationIssue);
+      const statusMap = new Map(existingIssues.map((e) => [e.id, e.status]));
+      for (const ni of newValidationIssues) {
+        const p = statusMap.get(ni.id);
+        if (p === "resolved" || p === "ignored") ni.status = p;
+      }
+      for (const d of existingSnaps.docs) {
+        const data = d.data() as ReconciliationIssue;
+        if (data.taskType === "validation") {
+          await deleteDoc(d.ref).catch(() => {});
+        }
+      }
+      for (const ni of newValidationIssues) {
+        const ref = doc(issuesRef, ni.id);
+        await setDoc(ref, ni).catch(() => {});
+      }
+
+      void this.fallbackService.validateProjectInvoices(clientId, monthProjectId, onFileUpdated, uid).catch(() => {});
+      return summary;
+    } catch {
+      return this.fallbackService.validateProjectInvoices(clientId, monthProjectId, onFileUpdated, uid);
+    }
+  }
+
   // --- Phase 9 VAT Reconciliation Methods ---
 
   async getProjectIssues(
@@ -928,6 +1083,22 @@ export class FirebaseAccountingService implements IAccountingService {
       const files = await this.getFiles(clientId, monthProjectId, undefined, uid);
       const client = await this.getClientById(clientId, uid);
       const clientName = client?.name;
+      const project = await this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null);
+
+      // Phase 10: Persist validation loop first
+      const { updatedFiles } = runInvoiceValidationLoop(files, {
+        clientName,
+        project: project as any,
+      });
+      const docsRef = this.getUserDocumentsRef(uid, clientId, monthProjectId);
+      for (const uf of updatedFiles) {
+        const ref = doc(docsRef, uf.id);
+        await updateDoc(ref, {
+          validationStatus: uf.validationStatus,
+          validationResult: uf.validationResult,
+          validatedAt: uf.validatedAt,
+        }).catch(() => {});
+      }
 
       const pdfRecords: NormalizedVatRecord[] = [];
       for (const f of files) {
@@ -957,12 +1128,24 @@ export class FirebaseAccountingService implements IAccountingService {
         allRecords,
         clientId,
         monthProjectId,
-        uid
+        uid,
+        updatedFiles,
+        { clientName, project: (project as unknown as undefined) }
       );
 
-      // Replace existing issues in Firestore
+      // Preserve resolved states
       const issuesRef = this.getUserIssuesRef(uid, clientId, monthProjectId);
       const existingSnaps = await getDocs(issuesRef);
+      const statusMap = new Map(existingSnaps.docs.map((d) => {
+        const data = d.data() as ReconciliationIssue;
+        return [data.id, data.status] as const;
+      }));
+      for (const ni of newIssues) {
+        const prev = statusMap.get(ni.id);
+        if (prev === "resolved" || prev === "ignored") ni.status = prev;
+      }
+
+      // Replace existing issues in Firestore
       for (const docSnap of existingSnaps.docs) {
         await deleteDoc(docSnap.ref);
       }
