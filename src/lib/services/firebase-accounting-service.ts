@@ -800,6 +800,9 @@ export class FirebaseAccountingService implements IAccountingService {
   /**
    * Extracts a single PDF document via Kaunty API and runs per-file validation
    * without triggering an O(N^2) project-wide reconciliation loop per file.
+   * Includes automatic retry (up to 2 retries) for transient Kaunty 5xx / timeout failures
+   * before marking the document as failed, so a single flaky request no longer
+   * leaves a project stuck at e.g. 14/15 extracted.
    */
   private async extractSingleFileStep(
     fileData: FileItem,
@@ -826,80 +829,111 @@ export class FirebaseAccountingService implements IAccountingService {
       return { ...fileData, extractionStatus: "skipped" };
     }
 
-    const startedAt = new Date().toISOString();
-    await updateDoc(fileRef, {
-      extractionStatus: "extracting",
-      extractionStartedAt: startedAt,
-    }).catch(() => {});
+    let lastErrorMessage = "Extraction failed";
+    const maxAttempts = 3;
 
-    const inMemoryFile = this.cachedInMemoryFiles.get(fileData.id);
-    this.cachedInMemoryFiles.delete(fileData.id);
-
-    try {
-      const canonical = await extractPdfWithKaunty({
-        file: inMemoryFile,
-        fileUrl: fileData.downloadUrl || fileData.url,
-        fileName: fileData.name,
-        mimeType: fileData.mimeType,
-      });
-
-      const now = new Date().toISOString();
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const startedAt = new Date().toISOString();
       await updateDoc(fileRef, {
-        extractionStatus: "completed",
-        extractionData: canonical,
-        extractedAt: now,
-        extractionError: deleteField(),
-        validationStatus: "validating",
-        validationStartedAt: now,
-      });
-
-      const extractedFile: FileItem = {
-        ...fileData,
-        extractionStatus: "completed",
+        extractionStatus: "extracting",
         extractionStartedAt: startedAt,
-        extractionData: canonical,
-        extractedAt: now,
-        validationStatus: "validating",
-        validationStartedAt: now,
-      };
-      delete extractedFile.extractionError;
-
-      // Immediately validate the single extracted file so its status is checkpointed
-      try {
-        const [client, project] = await Promise.all([
-          this.getClientById(clientId, uid).catch(() => null),
-          this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null),
-        ]);
-        const result = validateSingleInvoice(extractedFile, {
-          clientName: client?.name,
-          project: project as any,
-        });
-        await updateDoc(fileRef, {
-          validationStatus: result.status,
-          validationResult: result,
-          validatedAt: result.validatedAt,
-        }).catch(() => {});
-        return {
-          ...extractedFile,
-          validationStatus: result.status,
-          validationResult: result,
-          validatedAt: result.validatedAt,
-        };
-      } catch {
-        return extractedFile;
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : "Extraction failed";
-      await updateDoc(fileRef, {
-        extractionStatus: "failed",
-        extractionError: errMsg,
+        extractionError: deleteField(),
       }).catch(() => {});
-      return {
-        ...fileData,
-        extractionStatus: "failed",
-        extractionError: errMsg,
-      };
+
+      const inMemoryFile = this.cachedInMemoryFiles.get(fileData.id);
+      // Only consume in-memory file on final attempt; keep for retry if transient failure
+      if (attempt === maxAttempts) {
+        this.cachedInMemoryFiles.delete(fileData.id);
+      }
+
+      try {
+        const canonical = await extractPdfWithKaunty({
+          file: inMemoryFile,
+          fileUrl: fileData.downloadUrl || fileData.url,
+          fileName: fileData.name,
+          mimeType: fileData.mimeType,
+        });
+
+        const now = new Date().toISOString();
+        await updateDoc(fileRef, {
+          extractionStatus: "completed",
+          extractionData: canonical,
+          extractedAt: now,
+          extractionError: deleteField(),
+          validationStatus: "validating",
+          validationStartedAt: now,
+        }).catch(() => {});
+
+        const extractedFile: FileItem = {
+          ...fileData,
+          extractionStatus: "completed",
+          extractionStartedAt: startedAt,
+          extractionData: canonical,
+          extractedAt: now,
+          validationStatus: "validating",
+          validationStartedAt: now,
+        };
+        delete extractedFile.extractionError;
+
+        // Immediately validate the single extracted file so its status is checkpointed
+        try {
+          const [client, project] = await Promise.all([
+            this.getClientById(clientId, uid).catch(() => null),
+            this.getMonthProjectById(monthProjectId, clientId, uid).catch(() => null),
+          ]);
+          const result = validateSingleInvoice(extractedFile, {
+            clientName: client?.name,
+            project: project as any,
+          });
+          await updateDoc(fileRef, {
+            validationStatus: result.status,
+            validationResult: result,
+            validatedAt: result.validatedAt,
+          }).catch(() => {});
+          return {
+            ...extractedFile,
+            validationStatus: result.status,
+            validationResult: result,
+            validatedAt: result.validatedAt,
+          };
+        } catch {
+          return extractedFile;
+        }
+      } catch (err) {
+        lastErrorMessage =
+          err instanceof Error ? err.message : "Extraction failed";
+
+        // If this was the last attempt, persist failure
+        if (attempt === maxAttempts) {
+          await updateDoc(fileRef, {
+            extractionStatus: "failed",
+            extractionError: lastErrorMessage,
+          }).catch(() => {});
+          return {
+            ...fileData,
+            extractionStatus: "failed",
+            extractionStartedAt: startedAt,
+            extractionError: lastErrorMessage,
+          };
+        }
+
+        // Otherwise pause and retry in next iteration (backoff handled inside extractPdfWithKaunty too,
+        // but we add a short delay here to let Kaunty recover for 5xx/timeout)
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
+      }
     }
+
+    // Fallback (unreachable)
+    await updateDoc(fileRef, {
+      extractionStatus: "failed",
+      extractionError: lastErrorMessage,
+    }).catch(() => {});
+    return {
+      ...fileData,
+      extractionStatus: "failed",
+      extractionError: lastErrorMessage,
+    };
   }
 
   async extractDocument(

@@ -43,8 +43,17 @@ export async function POST(req: NextRequest) {
 
       const { fileUrl, fileName, mimeType } = body;
 
-      // Server-side fetch PDF bytes from the remote storage URL
-      const remoteRes = await fetch(fileUrl);
+      if (!fileUrl || fileUrl === "#") {
+        return NextResponse.json(
+          { error: "Bad Request", detail: "fileUrl must be a valid Firebase Storage URL." },
+          { status: 400 }
+        );
+      }
+
+      // Server-side fetch PDF bytes from the remote storage URL with 30s timeout
+      const remoteRes = await fetch(fileUrl, {
+        signal: AbortSignal.timeout(30_000),
+      });
       if (!remoteRes.ok) {
         return NextResponse.json(
           {
@@ -77,6 +86,7 @@ export async function POST(req: NextRequest) {
     const upstreamRes = await fetch(targetUrl, {
       method: "POST",
       body: upstreamFormData,
+      signal: AbortSignal.timeout(55_000),
     });
 
     const responseText = await upstreamRes.text();
@@ -114,10 +124,16 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(parsedPayload, { status: 200 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown internal error";
+    const rawMessage = err instanceof Error ? err.message : "Unknown internal error";
+    // Normalize fetch timeout errors to a clear 504 extraction timeout
+    const isTimeout =
+      (err instanceof Error && err.name === "TimeoutError") ||
+      /timeout/i.test(rawMessage) ||
+      /aborted/i.test(rawMessage);
+    const message = isTimeout ? "Extraction timed out" : rawMessage;
     return NextResponse.json(
-      { error: "Internal Server Error", detail: message },
-      { status: 500 }
+      { error: isTimeout ? "Gateway Timeout" : "Internal Server Error", detail: message },
+      { status: isTimeout ? 504 : 500 }
     );
   }
 }

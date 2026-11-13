@@ -42,18 +42,21 @@ export function detectIncompletePipelineWork(
   for (const pdf of pdfFiles) {
     const status = pdf.extractionStatus;
 
-    // 1. Extraction incomplete: pending, idle, missing status, or interrupted "extracting"
+    // 1. Extraction incomplete: pending, idle, missing status, interrupted "extracting",
+    //    completed without data, or failed (failed documents must be retried automatically).
     const isInterruptedExtracting =
       status === "extracting" && !activeExtracting?.has(pdf.id);
     const isCompletedWithoutData =
       status === "completed" && !pdf.extractionData;
+    const isFailed = status === "failed";
 
     if (
       !status ||
       status === "pending" ||
       status === "idle" ||
       isInterruptedExtracting ||
-      isCompletedWithoutData
+      isCompletedWithoutData ||
+      isFailed
     ) {
       filesToExtract.push(pdf);
       continue;

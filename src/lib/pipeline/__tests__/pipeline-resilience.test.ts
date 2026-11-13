@@ -138,7 +138,7 @@ function makeSummary(
 
 // --- 1. Incomplete Pipeline Work Detection Tests ---
 
-test("detectIncompletePipelineWork detects pending and interrupted 'extracting' PDFs", () => {
+test("detectIncompletePipelineWork detects pending, interrupted 'extracting', and failed PDFs (14/15 stuck recovery)", () => {
   const pendingPdf = makePdf({ id: "pdf-pending", extractionStatus: "pending" });
   const stuckExtractingPdf = makePdf({
     id: "pdf-stuck-extracting",
@@ -148,18 +148,40 @@ test("detectIncompletePipelineWork detects pending and interrupted 'extracting' 
     id: "pdf-active-extracting",
     extractionStatus: "extracting",
   });
+  const failedPdf = makePdf({
+    id: "pdf-failed-retry",
+    extractionStatus: "failed",
+    extractionError: "Extraction timed out after 60s",
+  });
+  const validCompletedPdf = makePdf({
+    id: "pdf-done",
+    extractionStatus: "completed",
+    extractionData: SAMPLE_CANONICAL,
+    validatedAt: "2026-10-15T08:06:00.000Z",
+    validationStatus: "passed",
+    validationResult: validateSingleInvoice(
+      makePdf({
+        id: "tmp",
+        extractionStatus: "completed",
+        extractionData: SAMPLE_CANONICAL,
+      }),
+      { clientName: "Acme Logistics LLC" }
+    ),
+  });
 
   const result = detectIncompletePipelineWork(
-    [pendingPdf, stuckExtractingPdf, activeExtractingPdf],
+    [pendingPdf, stuckExtractingPdf, activeExtractingPdf, failedPdf, validCompletedPdf],
     makeProject(),
     { activeExtractingFileIds: new Set(["pdf-active-extracting"]) }
   );
 
   assert.equal(result.hasIncompleteWork, true);
   assert.deepEqual(
-    result.filesToExtract.map((f) => f.id),
-    ["pdf-pending", "pdf-stuck-extracting"]
+    result.filesToExtract.map((f) => f.id).sort(),
+    ["pdf-failed-retry", "pdf-pending", "pdf-stuck-extracting"].sort()
   );
+  // Active extracting must NOT be retried (avoid duplicate)
+  assert.ok(!result.filesToExtract.some((f) => f.id === "pdf-active-extracting"));
   assert.equal(result.needsReconciliation, true);
 });
 

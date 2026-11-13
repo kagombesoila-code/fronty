@@ -422,8 +422,10 @@ export class ProjectPipelineRunner {
 
           try {
             const recResult = await hooks.reconcileProject();
-            await hooks.persistProjectStage?.("completed").catch(() => {});
             const latestFiles = await hooks.fetchFiles().catch(() => postExtractFiles);
+            // Tentatively mark as completed so detectIncompletePipelineWork doesn't loop on pipelineStatus === 'reconciling'.
+            // Final failed/validation checks below will overwrite to failed if extraction still failed.
+            await hooks.persistProjectStage?.("completed").catch(() => {});
             this.emit(
               entry,
               {
@@ -442,11 +444,72 @@ export class ProjectPipelineRunner {
           }
         }
 
+        // Re-evaluate after reconciliation: if any extraction still failed or pending, loop again
+        // instead of falsely marking the project completed at 14/15 extracted.
+        const finalFiles = await hooks.fetchFiles().catch(() => postExtractFiles);
+        const finalProject = await hooks.fetchProject().catch(() => project);
+        const finalCheck = detectIncompletePipelineWork(finalFiles, finalProject, {
+          activeExtractingFileIds: entry.activeExtractingIds,
+          activeValidatingFileIds: entry.activeValidatingIds,
+        });
+
+        // If new PDFs landed while we were validating/reconciling (pending/idle), loop immediately to extract them first.
+        // Do NOT loop for failed/extracting here — those will be handled as a failed pipeline stage below
+        // to avoid an infinite retry loop for a permanently failing file.
+        if (finalCheck.filesToExtract.length > 0) {
+          const hasBrandNewPending = finalCheck.filesToExtract.some(
+            (f) => f.extractionStatus === "pending" || !f.extractionStatus || f.extractionStatus === "idle"
+          );
+          if (hasBrandNewPending) {
+            continue;
+          }
+        }
+
         if (!entry.rerunRequested) {
-          const finalFiles = await hooks.fetchFiles().catch(() => postExtractFiles);
           const finalPdfs = finalFiles.filter((f) =>
             isPdfInvoiceFile(f.name, f.mimeType)
           );
+
+          // If any PDF is still in failed state after retries, surface pipeline failure
+          // rather than pretending it completed at e.g. 14/15. The UI can show pipelneState.stage === 'failed'.
+          const anyFailed = finalPdfs.some((f) => f.extractionStatus === "failed");
+          if (anyFailed) {
+            const firstFailed = finalPdfs.find((f) => f.extractionStatus === "failed");
+            await hooks.persistProjectStage?.("failed").catch(() => {});
+            this.emit(
+              entry,
+              {
+                stage: "failed",
+                isRunning: false,
+                activeFileId: undefined,
+                activeFileName: undefined,
+                completedExtractions: finalPdfs.filter(
+                  (f) => f.extractionStatus === "completed"
+                ).length,
+                totalExtractions: finalPdfs.length,
+                completedValidations: finalPdfs.filter(
+                  (f) =>
+                    f.validationStatus === "passed" ||
+                    f.validationStatus === "failed"
+                ).length,
+                totalValidations: finalPdfs.length,
+                error:
+                  firstFailed?.extractionError ||
+                  "One or more documents failed extraction and will be retried on next load.",
+              },
+              { files: finalFiles }
+            );
+            break;
+          }
+
+          if (
+            finalCheck.filesToValidate.length > 0 ||
+            finalCheck.needsReconciliation
+          ) {
+            // Still needs validation or reconciliation; loop again
+            continue;
+          }
+
           await hooks.persistProjectStage?.("completed").catch(() => {});
           this.emit(
             entry,
