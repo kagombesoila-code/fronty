@@ -1,6 +1,7 @@
 import { FileItem, ETIMSInvoiceCanonical } from "@/types/file-item";
 import {
   NormalizedVatRecord,
+  PartitionedNormalizedData,
   VatDirection,
   VatDocType,
   VatRateCategory,
@@ -129,46 +130,70 @@ export function normalizeVatRate(
 }
 
 /**
+ * Resolve Sales vs. Purchases direction aligned with the Invoice Validation
+ * Engine's `classifyInvoiceKind` semantics: client identity (seller/buyer
+ * name & normalized PIN) wins first, filename hints act as fallback.
+ * Kept in this module (no import of `validation/validator`) to avoid a
+ * circular dependency — `validation/validator.ts` already imports the
+ * normalizers in this file.
+ */
+export function resolveVatDirection(
+  file: FileItem,
+  canonical: ETIMSInvoiceCanonical,
+  options?: { clientName?: string; clientPin?: string }
+): VatDirection {
+  const fileNameLower = (file.name || "").toLowerCase();
+  const cName = (options?.clientName || "").toLowerCase().trim();
+  const cPin = normalizeKraPin(options?.clientPin || "");
+  const sellerName = ((canonical.seller_name as string) || "").toLowerCase().trim();
+  const buyerName = ((canonical.buyer_name as string) || "").toLowerCase().trim();
+  const sellerPin = normalizeKraPin((canonical.seller_pin as string) || "");
+  const buyerPin = normalizeKraPin((canonical.buyer_pin as string) || "");
+
+  // Identity first: seller matches client => sales, buyer matches client => purchases.
+  if (cName || cPin) {
+    const sellerMatchesClient =
+      (cPin !== "" && sellerPin !== "" && cPin === sellerPin) ||
+      (cName !== "" && sellerName !== "" && (sellerName.includes(cName) || cName.includes(sellerName)));
+    const buyerMatchesClient =
+      (cPin !== "" && buyerPin !== "" && cPin === buyerPin) ||
+      (cName !== "" && buyerName !== "" && (buyerName.includes(cName) || cName.includes(buyerName)));
+    if (sellerMatchesClient && !buyerMatchesClient) return "sales";
+    if (buyerMatchesClient && !sellerMatchesClient) return "purchases";
+  }
+
+  const salesHints = ["sale", "billing", "output", "customer_invoice", "client_billing", "sales_invoice"];
+  const purchaseHints = ["purchase", "vendor", "supplier", "expense", "input", "procurement"];
+  const hasSalesHint = salesHints.some((h) => fileNameLower.includes(h));
+  const hasPurchaseHint = purchaseHints.some((h) => fileNameLower.includes(h));
+  if (hasSalesHint && !hasPurchaseHint) return "sales";
+  if (hasPurchaseHint && !hasSalesHint) return "purchases";
+  if (hasSalesHint && hasPurchaseHint) {
+    const salesIdx = Math.min(...salesHints.map((h) => fileNameLower.indexOf(h)).filter((i) => i >= 0));
+    const purchaseIdx = Math.min(...purchaseHints.map((h) => fileNameLower.indexOf(h)).filter((i) => i >= 0));
+    return salesIdx < purchaseIdx ? "sales" : "purchases";
+  }
+  return "purchases";
+}
+
+/**
  * Maps an extracted PDF FileItem (holding ETIMSInvoiceCanonical in extractionData)
  * into a NormalizedVatRecord.
  */
 export function mapExtractedPdfToVatRecord(
   file: FileItem,
-  clientName?: string
+  clientName?: string,
+  clientPin?: string
 ): NormalizedVatRecord | null {
   if (!file.extractionData) return null;
 
   const canonical = file.extractionData as ETIMSInvoiceCanonical;
-
-  // Infer direction: "sales" vs. "purchases"
   const fileNameLower = file.name.toLowerCase();
-  const cName = (clientName || "").toLowerCase().trim();
-  const sellerName = (canonical.seller_name || "").toLowerCase().trim();
-  const buyerName = (canonical.buyer_name || "").toLowerCase().trim();
 
-  let direction: VatDirection = "purchases"; // default for vendor/input invoices
-
-  if (
-    fileNameLower.includes("sale") ||
-    fileNameLower.includes("output") ||
-    fileNameLower.includes("customer_invoice")
-  ) {
-    direction = "sales";
-  } else if (
-    fileNameLower.includes("purchase") ||
-    fileNameLower.includes("vendor") ||
-    fileNameLower.includes("input") ||
-    fileNameLower.includes("supplier")
-  ) {
-    direction = "purchases";
-  } else if (cName) {
-    // If client is the seller, this is a sales invoice. If client is the buyer, it's purchase.
-    if (sellerName && (sellerName.includes(cName) || cName.includes(sellerName))) {
-      direction = "sales";
-    } else if (buyerName && (buyerName.includes(cName) || cName.includes(buyerName))) {
-      direction = "purchases";
-    }
-  }
+  const direction: VatDirection = resolveVatDirection(file, canonical, {
+    clientName,
+    clientPin,
+  });
 
   // Detect credit note
   const isCreditNote =
@@ -246,4 +271,85 @@ export function mapExtractedPdfToVatRecord(
     totalAmount: total,
     docType,
   };
+}
+
+/**
+ * Stage 1 (Phase 11): Normalize every extracted PDF invoice in the project
+ * into the shared Excel-ready `NormalizedVatRecord` schema.
+ * Only files with `extractionStatus === "completed"` and `extractionData`
+ * present are included; all other files are ignored.
+ */
+export function normalizeExtractedInvoices(
+  files: FileItem[],
+  options?: { clientName?: string; clientPin?: string }
+): NormalizedVatRecord[] {
+  const records: NormalizedVatRecord[] = [];
+  for (const file of files) {
+    if (file.extractionStatus !== "completed") continue;
+    if (!file.extractionData) continue;
+    const rec = mapExtractedPdfToVatRecord(file, options?.clientName, options?.clientPin);
+    if (rec) records.push(rec);
+  }
+  return records;
+}
+
+/**
+ * Stage 1 (Phase 11): Strictly partition normalized records into isolated
+ * Sales and Purchases buckets before any matching occurs.
+ */
+export function partitionNormalizedData(
+  invoices: NormalizedVatRecord[],
+  kraRecords: NormalizedVatRecord[]
+): PartitionedNormalizedData {
+  return {
+    sales: {
+      invoices: invoices.filter((r) => r.direction === "sales"),
+      kraRecords: kraRecords.filter((r) => r.direction === "sales"),
+    },
+    purchases: {
+      invoices: invoices.filter((r) => r.direction === "purchases"),
+      kraRecords: kraRecords.filter((r) => r.direction === "purchases"),
+    },
+  };
+}
+
+/** Column-stable projection for Excel sheet inspection / future export. */
+export interface ExcelReadyComparisonRow {
+  direction: VatDirection;
+  source: "invoice_pdf" | "kra_excel";
+  sourceFileName: string;
+  counterpartyPin: string;
+  counterpartyName: string;
+  invoiceNo: string;
+  rawInvoiceNo: string;
+  cuInvoiceNo: string;
+  traderInvoiceNo: string;
+  invoiceDate: string;
+  taxableValue: number;
+  vatRate: string;
+  vatAmount: number;
+  totalAmount: number;
+  docType: VatDocType;
+}
+
+export function toExcelReadyComparisonRows(
+  records: NormalizedVatRecord[]
+): ExcelReadyComparisonRow[] {
+  return records.map((r) => ({
+    direction: r.direction,
+    source: r.source,
+    sourceFileName: r.sourceFileName,
+    counterpartyPin: r.counterpartyPin,
+    counterpartyName: r.counterpartyName,
+    invoiceNo: r.invoiceNo,
+    rawInvoiceNo: r.rawInvoiceNo,
+    cuInvoiceNo: r.cuInvoiceNo ?? "",
+    traderInvoiceNo: r.traderInvoiceNo ?? "",
+    invoiceDate: r.invoiceDate,
+    taxableValue: r.taxableValue,
+    vatRate: r.vatRate,
+    vatAmount: r.vatAmount,
+    totalAmount: r.totalAmount,
+    docType: r.docType,
+  }));
 }

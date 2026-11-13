@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/validation/__tests__/validation.test.ts"
+    "test": "tsx --test src/lib/validation/__tests__/validation.test.ts src/lib/reconciliation/__tests__/kra-reconciliation.test.ts src/lib/pipeline/__tests__/pipeline-resilience.test.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",

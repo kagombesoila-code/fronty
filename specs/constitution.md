@@ -93,16 +93,23 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
    * **Plain-Language Presentation inside `Tasks & Issues` (Quiet Summary + Error List Tiles)**:
      * **Simple Validation Summary Lines**: At the top of `Tasks & Issues`, displays concise status lines per invoice category—for example, *"Validated 30 sales invoices · 1 error"* and *"Validated 18 purchase invoices · All passed"* (never bloated multi-card KPI dashboards).
      * **Error Invoice List Tiles / Rows**: Passed invoices stay quietly counted in the summary line without cluttering the list; each invoice with one or more errors renders as a uniform list row/tile showing the invoice type badge (`Sales eTIMS` or `Purchase`), invoice/file name, all plain-language error messages explaining why it failed (zero regexes, field keys, or raw schema errors), and a direct `[View]` action to preview the PDF.
-6. **VAT Reconciliation Pipeline & Project `Tasks & Issues` Tab**:
+6. **Post-Extraction KRA & Invoice Normalization, Bidirectional Matching & Simple Reconciliation Report (`Tasks & Issues` Tab)**:
    * Inside every project (`/clients/[clientId]/months/[monthId]`), the workspace maintains strictly two quiet sub-tabs: **`Documents`** and **`Tasks & Issues`**.
-   * **Unified Normalization Schema (Step 0)**: Both extracted `.pdf` invoices and parsed KRA prepopulated `.xlsx`/`.xlsm`/`.csv` records are normalized into a single canonical VAT record structure—strictly separated by `direction` (`sales` vs. `purchases`, never mixed):
-     `direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type (invoice | credit_note)`
-   * **Four-Task Reconciliation Pipeline**:
-     1. **Task 1 — Invoice Data & Rule Validation**: Powered directly by the Invoice Validation Engine (`sales_etims` and `purchase` schemas, arithmetic rules, and duplicate checks), displaying the validated counts per invoice type and rendering one clean error list tile per failed invoice with its user-friendly error message(s).
-     2. **Task 2 — Field-by-Field Discrepancy Matching**: Joins normalized invoices and KRA Excel records on `direction + counterparty_pin + normalized_invoice_no` and compares `invoice_date`, `taxable_value`, `vat_amount`, `total` (within `±1 KES`), and `vat_rate`. Pairs with differences generate an actionable discrepancy issue detailing which fields differ and by how much.
-     3. **Task 3 — Missing Invoices (In KRA Excel, Not in Uploaded Invoices)**: Identifies `right_only` records from the outer join (after running a fallback probable-match pass on `direction + counterparty_pin + invoice_date + total ± 1 KES` to catch formatting differences in invoice numbers). Flags missing supporting invoice documents.
-     4. **Task 4 — Unreported in KRA (In Uploaded Invoices, Not in KRA Excel)**: Identifies `left_only` records from the outer join after the fallback pass, flagging uploaded invoices missing from the KRA prepopulated return.
-   * **Uniform List Presentation**: In the `Tasks & Issues` tab, every failed validation invoice tile, field discrepancy, probable match, or missing record is rendered as a clean, uniform list row (never bloated KPI cards) with a clear issue badge, concise description, tabular-numeral variance, and a direct action to preview the source document or mark resolved.
+   * **Stage 1 — Normalize KRA Excel Records & Extracted Invoices (Sales & Purchases Strictly Separate)**:
+     * Immediately after PDF invoice extraction completes, both extracted `.pdf` invoices and parsed KRA prepopulated `.xlsx`/`.xlsm`/`.csv` records are normalized into a unified canonical Excel-ready schema and partitioned into separate **Sales** (`sales`) and **Purchases** (`purchases`) datasets:
+       `direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type (invoice | credit_note)`
+   * **Stage 2 — Supplier PIN + Invoice Number Matching & 4-Way Classification**:
+     * Checks whether every record in KRA has a matching invoice and whether each extracted invoice has a matching KRA record (within `sales` and `purchases` separately):
+       1. **Match KRA Supplier/Counterparty PIN with Invoice Supplier/Counterparty PIN** (`counterparty_pin`).
+       2. **Match Invoice Number with KRA Invoice Number** (`invoice_no` / `cu_invoice_no` / `trader_invoice_no`, with fallback probable matching on `PIN + date + total ± 1 KES`).
+       3. **Classify Every Transaction**:
+          * **Matched (`matched`)**: Supplier PIN, invoice number, and amounts match within `±1 KES`.
+          * **Amount Mismatch (`amount_mismatch`)**: Supplier PIN and invoice number match, but taxable, VAT, or total amounts differ beyond `±1 KES`.
+          * **Missing in KRA (`missing_in_kra`)**: Extracted PDF invoice has no matching record in the KRA Excel sheet.
+          * **Missing Invoice, But in KRA (`missing_in_invoices`)**: KRA Excel record has no matching uploaded PDF invoice.
+   * **Stage 3 — Simple Reconciliation Report + Uniform List Presentation**:
+     * At the top of `Tasks & Issues` (alongside the validation summary lines), displays a simple, plain-language reconciliation report summarizing what was done—e.g., *"Matched 20 invoices · 3 missing in KRA · 1 amount mismatch · 2 missing invoices but in KRA"* (never bloated multi-card KPI dashboards).
+     * Below the summary, every failed validation invoice tile, amount mismatch, probable match, missing in KRA invoice, or missing invoice in KRA is rendered as a clean, uniform list row with a clear issue badge, concise description, tabular-numeral variance, and a direct action to preview the source document or mark resolved.
 
 ---
 
@@ -194,6 +201,8 @@ Guided by `@high-fidelity-frontend` and `@design-taste-frontend` (App Screen gui
 |                                                                                   |
 |  Validated 30 sales eTIMS invoices · 1 with errors                                |
 |  Validated 18 purchase invoices · All passed                                      |
+|  KRA Reconciliation: Matched 20 invoices · 3 missing in KRA · 1 amount mismatch   |
+|                      · 2 missing invoices but in KRA                              |
 |  -------------------------------------------------------------------------------  |
 |  [SALES ERROR]  Client_Billing_092026.pdf                                [View] ->|
 |                 • Missing eTIMS Control Unit (CU) serial number                   |

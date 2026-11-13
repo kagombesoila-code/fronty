@@ -84,22 +84,31 @@ Clients Tab (List of Clients | Main CTA: "+ New Client" | Delete any client)
      * **Word Documents (Docs)**: `.docx`, `.doc`
    * Clicking any document opens a dedicated **File Preview** right in the workspace using its stored Firebase Storage `url`.
 
-4. **Task & Issue (`ReconciliationIssue` — Project `Tasks & Issues` Tab)**:
-   * Once PDF invoices are extracted and the KRA prepopulated Excel workbook (`.xlsx`, `.xlsm`, `.xls`, `.csv`) is uploaded to a project, a **4-Task VAT Reconciliation Pipeline** normalizes both sides into a unified schema (`direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type`)—strictly separating **Sales** and **Purchases**.
-   * **Four Core Tasks**:
-     1. **Invoice Data & Rule Validation**: Checks KRA PIN format (`^[A-Z]\d{9}[A-Z]$`), valid dates within the filing period, numeric amounts (negative only for credit notes), valid VAT rates (`16%`, `8%`, `0%`, `exempt`), arithmetic accuracy (`taxable × rate ≈ vat` and `taxable + vat ≈ total` within `±1 KES`), required eTIMS fields, and duplicate invoices. Flags an issue per failed rule without silently mutating invoice figures.
-     2. **Excel-to-Invoice Field Matching**: Joins records on `direction + counterparty_pin + normalized_invoice_no` and checks for exact date match, `±1 KES` tolerance on taxable/VAT/total amounts, and matching VAT rate categories. Surfaces field-level discrepancy tasks when values differ.
-     3. **Missing Invoices (In KRA Prepopulated, Not in Uploaded Invoices)**: Identifies `right_only` records from the outer join (after a fallback probable-match pass on `PIN + date + total ± 1 KES` to catch invoice number format differences).
-     4. **Missing in KRA (In Uploaded Invoices, Not in KRA Prepopulated)**: Identifies `left_only` records from the outer join after the fallback pass, alerting the accountant to invoices not reflected in the KRA prepopulated sheet.
-   * Presented in the project's **`Tasks & Issues`** tab as a clean, uniform list of actionable items that link directly back to the source invoice preview or KRA Excel row.
+4. **Task & Issue (`ReconciliationIssue` & `KraReconciliationReport` — Project `Tasks & Issues` Tab)**:
+   * Immediately after PDF invoice info is extracted (and validated), the next stage normalizes both the **KRA Excel file records** and the **extracted invoices info** into a unified canonical structure ready for Excel sheet alignment—strictly keeping **Sales** and **Purchases** separate.
+   * **Post-Extraction Normalization & Bidirectional Matching Pipeline**:
+     1. **Normalize KRA Excel & Extracted Invoices (Sales & Purchases Separate)**: Parses KRA prepopulated Excel files (`.xlsx`, `.xlsm`, `.xls`, `.csv`) and extracted PDF invoices into normalized records (`direction | counterparty_pin | counterparty_name | invoice_no | invoice_date | taxable_value | vat_rate | vat_amount | total | doc_type`), partitioned strictly into **Sales** and **Purchases**.
+     2. **Invoice Validation Engine**: Validates Sales eTIMS and Purchase invoice fields, KRA PIN format (`^[A-Z]\d{9}[A-Z]$`), dates, VAT rates (`16%`, `8%`, `0%`, `exempt`), and arithmetic accuracy (`±1 KES`), surfacing plain-language validation summaries and error tiles.
+     3. **PIN + Invoice Number Matching & Bidirectional Check**:
+        * Checks if every record in KRA has a matching invoice and if every extracted invoice has a matching KRA record.
+        * Matches the **KRA supplier/counterparty PIN** with the **invoice supplier/counterparty PIN**, and matches the **invoice number** with the **KRA invoice number** for that transaction (including fallback probable matching when trader vs. CU invoice number formats differ).
+     4. **Four-Way Classification**:
+        * **Matched (`matched`)**: Supplier PIN, invoice number, and amounts match between the invoice and KRA record.
+        * **Amount Mismatch (`amount_mismatch`)**: Supplier PIN and invoice number match, but the taxable value, VAT amount, or total amount differs between the invoice and KRA.
+        * **Missing in KRA (`missing_in_kra`)**: An extracted invoice has no matching record in the KRA Excel sheet.
+        * **Missing Invoice (`missing_in_invoices` — in KRA, missing invoice)**: A transaction exists in the KRA Excel sheet, but the supporting PDF invoice is missing.
+     5. **Simple Reconciliation Report**:
+        * Produces a concise, plain-language summary report of what was done (for Sales and Purchases separately and combined), e.g.:
+          *"Matched 20 invoices · 3 missing in KRA · 1 amount mismatch · 2 missing invoices but in KRA."*
+   * Presented in the project's **`Tasks & Issues`** tab with the simple reconciliation report at the top followed by a clean, uniform list of actionable discrepancy and missing-record items that link directly back to the source invoice preview or KRA Excel row.
 
 ---
 
 ## 5. Success Criteria & Guiding Principles
 
 * **Simplicity First**: Every screen has one clear purpose—a list of clients, a list of projects, a project workspace with **`Documents`** and **`Tasks & Issues`** tabs, or a file preview.
-* **No Aggregate Bloat**: No aggregate file breakdowns, no aggregate tax payable widgets, and no lengthy client profile headers.
+* **No Aggregate Bloat**: No aggregate file breakdowns across the firm, no synthetic analytics dashboards, and no lengthy client profile headers.
 * **Fast Project & File Creation**: Creating a project takes seconds (Client Name + Project Time + Project Type), and adding files to a project is always one click or drag-and-drop away without manual file tagging.
 * **Calm Document Extraction**: Automatic extraction kicks off when PDF invoices land in a project, saves payloads into Firestore without UI clutter, and communicates status through a quiet counter (e.g., `1/10 extracted`).
-* **Zero-Friction VAT Reconciliation**: Normalized comparison between extracted PDF invoices and KRA prepopulated Excel sheets surfaces validation errors, amount discrepancies, probable matches, and missing records cleanly inside the project's **`Tasks & Issues`** tab.
+* **Bidirectional KRA & Invoice Normalization, Matching & Simple Reporting**: Immediately after extraction, KRA Excel records and extracted invoice info are normalized (with Sales and Purchases separated), matched on Supplier PIN and Invoice Number, classified (`Matched`, `Missing in KRA`, `Amount Mismatch`, `Missing Invoice but in KRA`), and summarized in a simple plain-language report inside **`Tasks & Issues`**.
 * **High-Fidelity Visual Restraint**: Generous whitespace, strong typographic hierarchy, uniform list rows, and zero AI-template visual clutter.

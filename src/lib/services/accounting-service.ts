@@ -11,6 +11,8 @@ import {
   FileCategory,
   ReconciliationIssue,
   IssueStatus,
+  ProjectPipelineListener,
+  ProjectPipelineState,
 } from "@/types";
 
 export interface IAccountingService {
@@ -55,7 +57,7 @@ export interface IAccountingService {
     userId?: string
   ): Promise<void>;
 
-  // Phase 8 Extraction methods
+  // Phase 8 & 12 Extraction & Resilient Background Pipeline methods
   extractDocument(
     fileId: string,
     clientId: string,
@@ -68,6 +70,24 @@ export interface IAccountingService {
     onFileUpdated?: (file: FileItem) => void,
     userId?: string
   ): Promise<void>;
+  subscribeProjectPipeline?(
+    clientId: string,
+    monthProjectId: string,
+    listener: ProjectPipelineListener,
+    userId?: string
+  ): () => void;
+  getProjectPipelineState?(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): ProjectPipelineState;
+
+  // Phase 11 KRA Reconciliation summary
+  getProjectReconciliationSummary(
+    clientId: string,
+    monthProjectId: string,
+    userId?: string
+  ): Promise<import("@/types").KraReconciliationSummary | null>;
 
   // Phase 9 VAT Reconciliation methods
   getProjectIssues(
@@ -101,7 +121,4 @@ export interface IAccountingService {
     onFileUpdated?: (file: FileItem) => void,
     userId?: string
   ): Promise<import("@/types").ProjectValidationSummary>;
-
-  // Store reset helper for testing / QA
-  resetToSeed(userId?: string): Promise<void>;
 }

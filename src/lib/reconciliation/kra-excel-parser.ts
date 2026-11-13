@@ -40,14 +40,21 @@ export async function parseKraWorkbookFile(
 ): Promise<NormalizedVatRecord[]> {
   let buffer = binaryBuffer;
 
-  if (!buffer && fileItem.downloadUrl && fileItem.downloadUrl !== "#") {
+  const remoteUrl =
+    fileItem.downloadUrl && fileItem.downloadUrl !== "#"
+      ? fileItem.downloadUrl
+      : fileItem.url && fileItem.url !== "#"
+      ? fileItem.url
+      : null;
+
+  if (!buffer && remoteUrl) {
     try {
-      const res = await fetch(fileItem.downloadUrl);
+      const res = await fetch(remoteUrl);
       if (res.ok) {
         buffer = await res.arrayBuffer();
       }
     } catch {
-      // Ignore network fetch errors and fallback below
+      // Ignore network fetch errors and return empty below
     }
   }
 
@@ -268,80 +275,41 @@ export async function parseKraWorkbookFile(
         return records;
       }
     } catch (err) {
-      console.warn("Failed to parse Excel buffer with xlsx, falling back:", err);
+      console.warn("Failed to parse Excel buffer with xlsx:", err);
     }
   }
 
-  // Deterministic fallback generator for mock/seeded files without live binary buffer
-  return generateDeterministicKraSchedule(fileItem);
+  return [];
+}
+
+/** Returns true when a file name looks like a KRA prepopulated workbook. */
+export function isKraWorkbookFileName(name: string): boolean {
+  return /\.(xlsx|xlsm|xls|csv)$/i.test(name || "");
+}
+
+export interface KraExcelSource {
+  file: FileItem;
+  buffer?: ArrayBuffer | Uint8Array;
 }
 
 /**
- * Deterministic KRA Schedule Generator for test environments or mock data
+ * Stage 1 (Phase 11): Parse every uploaded KRA workbook (`.xlsx`, `.xlsm`,
+ * `.xls`, `.csv`) into Excel-ready `NormalizedVatRecord` rows via SheetJS.
  */
-export function generateDeterministicKraSchedule(
-  fileItem: FileItem
-): NormalizedVatRecord[] {
-  return [
-    // 1. Probable Match counterpart:
-    // Matches Acme Industrial Supplies on PIN, Date, Total (116,000.00), but CU invoice number is 0110498821
-    {
-      id: `vat-kra-${fileItem.id}-1`,
-      source: "kra_excel",
-      sourceFileId: fileItem.id,
-      sourceFileName: fileItem.name,
-      direction: "purchases",
-      counterpartyPin: "P051234567Z",
-      counterpartyName: "Acme Industrial Supplies Ltd",
-      invoiceNo: normalizeInvoiceNumber("0110498821"),
-      rawInvoiceNo: "0110498821",
-      cuInvoiceNo: "0110498821",
-      invoiceDate: "2026-10-14",
-      taxableValue: 100000,
-      vatRate: "16%",
-      vatAmount: 16000,
-      totalAmount: 116000,
-      docType: "invoice",
-    },
-    // 2. Mismatch counterpart:
-    // Shares invoice number INV-8821 and PIN P051122334K with a PDF invoice, but KRA shows KES 14,800 VAT instead of 16,000
-    {
-      id: `vat-kra-${fileItem.id}-2`,
-      source: "kra_excel",
-      sourceFileId: fileItem.id,
-      sourceFileName: fileItem.name,
-      direction: "purchases",
-      counterpartyPin: "P051122334K",
-      counterpartyName: "Safari Telecom Ltd",
-      invoiceNo: normalizeInvoiceNumber("INV-8821"),
-      rawInvoiceNo: "INV-8821",
-      cuInvoiceNo: "0118821004",
-      invoiceDate: "2026-10-18",
-      taxableValue: 92500,
-      vatRate: "16%",
-      vatAmount: 14800,
-      totalAmount: 107300,
-      docType: "invoice",
-    },
-    // 3. Missing in Invoices (Task 3 / right_only):
-    // In KRA Excel schedule, but no PDF invoice was uploaded for this record
-    {
-      id: `vat-kra-${fileItem.id}-3`,
-      source: "kra_excel",
-      sourceFileId: fileItem.id,
-      sourceFileName: fileItem.name,
-      direction: "purchases",
-      counterpartyPin: "P051345678M",
-      counterpartyName: "Equity Bank Kenya",
-      invoiceNo: normalizeInvoiceNumber("0229918273"),
-      rawInvoiceNo: "0229918273",
-      cuInvoiceNo: "0229918273",
-      invoiceDate: "2026-10-19",
-      taxableValue: 50000,
-      vatRate: "16%",
-      vatAmount: 8000,
-      totalAmount: 58000,
-      docType: "invoice",
-    },
-  ];
+export async function normalizeKraExcelRecords(
+  excelSources: KraExcelSource[]
+): Promise<NormalizedVatRecord[]> {
+  const all: NormalizedVatRecord[] = [];
+  for (const source of excelSources) {
+    const buf: ArrayBuffer | undefined =
+      source.buffer instanceof Uint8Array
+        ? (source.buffer.buffer.slice(
+            source.buffer.byteOffset,
+            source.buffer.byteOffset + source.buffer.byteLength
+          ) as ArrayBuffer)
+        : source.buffer;
+    const records = await parseKraWorkbookFile(source.file, buf);
+    all.push(...records);
+  }
+  return all;
 }

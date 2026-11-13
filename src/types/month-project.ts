@@ -1,4 +1,42 @@
+import type { KraReconciliationSummary, ReconciliationIssue } from "./reconciliation";
+import type { FileItem } from "./file-item";
+import type { ProjectValidationSummary } from "./validation";
+
 export type MonthProjectStatus = "open" | "in_review" | "reconciled" | "closed";
+
+export type ProjectPipelineStage =
+  | "idle"
+  | "extracting"
+  | "validating"
+  | "reconciling"
+  | "completed"
+  | "failed";
+
+export interface ProjectPipelineState {
+  clientId: string;
+  monthProjectId: string;
+  stage: ProjectPipelineStage;
+  isRunning: boolean;
+  activeFileId?: string;
+  activeFileName?: string;
+  completedExtractions: number;
+  totalExtractions: number;
+  completedValidations: number;
+  totalValidations: number;
+  error?: string;
+  updatedAt: string;
+}
+
+export interface ProjectPipelineEvent {
+  state: ProjectPipelineState;
+  updatedFile?: FileItem;
+  files?: FileItem[];
+  issues?: ReconciliationIssue[];
+  validationSummary?: ProjectValidationSummary;
+  reconciliationSummary?: KraReconciliationSummary | null;
+}
+
+export type ProjectPipelineListener = (event: ProjectPipelineEvent) => void;
 
 export type ProjectType =
   | "Tax Filing"
@@ -33,6 +71,9 @@ export interface MonthProject {
   fileCounts: MonthProjectFileCounts;
   reconciledAt?: string;
   notes?: string;
+  reconciliationSummary?: KraReconciliationSummary;
+  pipelineStatus?: ProjectPipelineStage;
+  lastReconciledAt?: string;
   createdAt: string;
   updatedAt: string;
 }
