@@ -297,3 +297,31 @@ This roadmap tracks the evolution of the accounting workspace. Phases 1–5 esta
 * [x] Immediately after extraction completes (when a KRA Excel file is present), the pipeline matches KRA supplier PINs with invoice supplier PINs and matches invoice numbers with KRA invoice numbers.
 * [x] Every transaction is classified accurately as **Matched**, **Missing in KRA**, **Amount Mismatch**, or **Missing Invoice (but in KRA)**.
 * [x] A simple, scannable report is generated and shown in `Tasks & Issues` (e.g., *"Matched 20 invoices. 3 missing in KRA. 1 amount mismatch. 2 missing invoices but in KRA."*), backed by actionable list items for every discrepancy or missing record.
+
+---
+
+## Phase 12: Resilient Background Pipeline & Status Continuation for Extraction, Validation & Reconciliation (Completed)
+
+**Goal**: Ensure document extraction, invoice validation, and KRA VAT reconciliation run reliably in the background across page navigations, track status at every step in Firestore, automatically resume any incomplete stage (`Extraction → Validation → Reconciliation`) when a project is loaded or returned to, and remove legacy mock data fallbacks.
+
+### 12.1 Remove Mock Data & Consolidate on Firebase Service
+* [x] **Remove Legacy Mock Seed Data & Fallback Service**
+  * Remove `src/lib/mock-data/seed.ts`, `src/lib/services/seed-data.ts`, and `src/lib/services/mock-accounting-service.ts`.
+  * Consolidate `AccountingProvider` and `FirebaseAccountingService` directly on user-scoped Firestore and Firebase Storage without `fallbackService` indirection.
+
+### 12.2 Incomplete-Step Detection & Per-Stage Status Tracking
+* [x] **Pipeline Status Checkpoints (`extractionStatus`, `validationStatus`, `pipelineStatus`)**
+  * Track per-document `extractionStartedAt` and `validationStartedAt` alongside project-level `pipelineStatus` (`idle` | `extracting` | `validating` | `reconciling` | `completed` | `failed`) and `lastReconciledAt`.
+* [x] **Automatic Incomplete Work Detector (`detectIncompletePipelineWork`)**
+  * Detect pending or interrupted (`"extracting"` without an active worker) PDF extractions.
+  * Detect completed PDF extractions (`extractionStatus === "completed"`) whose validation (`validationStatus`) is missing, `"idle"`, or interrupted in `"validating"`.
+  * Detect projects where validation completed or a KRA workbook exists, but KRA reconciliation is missing or older than the latest validated document / KRA workbook upload.
+
+### 12.3 Background Pipeline Runner & Multi-Subscriber Event Bus
+* [x] **Root-Level `ProjectPipelineRunner` (`src/lib/pipeline/project-pipeline-runner.ts`)**
+  * Run the 3-stage sequence (`1. Sequential PDF Extraction` → `2. Project Invoice Validation` → `3. KRA Normalization & Bidirectional Reconciliation`) in a background coordinator detached from route component unmounts.
+  * Support multi-subscriber pub/sub (`subscribeProjectPipeline`) so navigating away and returning to a project page immediately re-attaches to live progress without spawning duplicate workers.
+  * Queue follow-up passes (`rerunRequested`) automatically when additional files are uploaded mid-run.
+* [x] **Durable KRA Workbook Loading Across Navigation**
+  * Cache uploaded KRA workbook buffers and fetch from Firebase Storage `downloadUrl`/`url` when in-memory `File` references are no longer present after navigation or reload.
+

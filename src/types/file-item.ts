@@ -164,11 +164,13 @@ export interface FileItem {
   notes?: string;
   // Phase 8 Extraction Lifecycle Fields
   extractionStatus?: ExtractionStatus;
+  extractionStartedAt?: string;
   extractionData?: ETIMSInvoiceCanonical | Record<string, unknown>;
   extractedAt?: string;
   extractionError?: string;
   // Phase 10 Validation Lifecycle Fields
   validationStatus?: ValidationStatus;
+  validationStartedAt?: string;
   validationResult?: InvoiceValidationResult;
   validatedAt?: string;
 }

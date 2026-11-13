@@ -30,17 +30,12 @@ import {
   FileCategory,
   ReconciliationIssue,
   IssueStatus,
+  ProjectPipelineListener,
+  ProjectPipelineState,
 } from "@/types";
 import { IAccountingService } from "@/lib/services/accounting-service";
-import { defaultAccountingService } from "@/lib/services/mock-accounting-service";
 import { firebaseAccountingService } from "@/lib/services/firebase-accounting-service";
 import { AuthScreen } from "@/components/auth/auth-screen";
-
-const activeDefaultService: IAccountingService =
-  typeof process !== "undefined" &&
-  process.env.NEXT_PUBLIC_DATA_SOURCE === "mock"
-    ? defaultAccountingService
-    : firebaseAccountingService;
 
 interface AccountingContextValue {
   service: IAccountingService;
@@ -94,6 +89,15 @@ interface AccountingContextValue {
     monthProjectId: string,
     onFileUpdated?: (file: FileItem) => void
   ) => Promise<void>;
+  subscribeProjectPipeline: (
+    clientId: string,
+    monthProjectId: string,
+    listener: ProjectPipelineListener
+  ) => () => void;
+  getProjectPipelineState: (
+    clientId: string,
+    monthProjectId: string
+  ) => ProjectPipelineState;
   getProjectIssues: (
     clientId: string,
     monthProjectId: string
@@ -122,24 +126,19 @@ interface AccountingContextValue {
     monthProjectId: string,
     onFileUpdated?: (file: FileItem) => void
   ) => Promise<import("@/types").ProjectValidationSummary>;
-  resetToSeed: () => Promise<void>;
 }
 
 const AccountingContext = createContext<AccountingContextValue | null>(null);
 
 export function AccountingProvider({
   children,
-  service = activeDefaultService,
+  service = firebaseAccountingService,
 }: {
   children: React.ReactNode;
   service?: IAccountingService;
 }) {
-  const isFirebaseMode =
-    typeof process === "undefined" ||
-    process.env.NEXT_PUBLIC_DATA_SOURCE !== "mock";
-
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isFirebaseMode);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [clients, setClients] = useState<Client[]>([]);
   const [monthProjects, setMonthProjects] = useState<MonthProject[]>([]);
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
@@ -160,11 +159,6 @@ export function AccountingProvider({
   }, [service]);
 
   useEffect(() => {
-    if (!isFirebaseMode) {
-      refreshData();
-      return;
-    }
-
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setIsAuthLoading(false);
@@ -180,7 +174,7 @@ export function AccountingProvider({
     });
 
     return () => unsubscribe();
-  }, [isFirebaseMode, service, refreshData]);
+  }, [service, refreshData]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     await signInWithEmailAndPassword(auth, email, password);
@@ -194,7 +188,6 @@ export function AccountingProvider({
     try {
       await signInAnonymously(auth);
     } catch {
-      // Fallback: try isolated guest email if anonymous is disabled on project
       const guestEmail = `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}@ledgerflow.com`;
       try {
         await createUserWithEmailAndPassword(auth, guestEmail, "GuestPassword123!");
@@ -205,14 +198,12 @@ export function AccountingProvider({
   }, []);
 
   const signOut = useCallback(async () => {
-    if (isFirebaseMode) {
-      await firebaseSignOut(auth);
-    }
+    await firebaseSignOut(auth);
     setActiveClientId(null);
     setActiveMonthProjectId(null);
     setClients([]);
     setMonthProjects([]);
-  }, [isFirebaseMode]);
+  }, []);
 
   // Derive active entities
   const activeClient = useMemo(() => {
@@ -311,9 +302,6 @@ export function AccountingProvider({
       input: UploadFileInput,
       onProgress?: (percentage: number) => void
     ) => {
-      // Intentionally does not refresh global data: batch uploaders should call
-      // refreshData() once after the whole batch so files upload in parallel
-      // instead of waiting on a full clients/projects reload per file.
       return service.uploadFile(input, onProgress);
     },
     [service]
@@ -340,13 +328,72 @@ export function AccountingProvider({
       monthProjectId: string,
       onFileUpdated?: (file: FileItem) => void
     ) => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
       return service.processProjectDocumentExtractions(
         clientId,
         monthProjectId,
-        onFileUpdated
+        onFileUpdated,
+        uid
       );
     },
-    [service]
+    [currentUser?.uid, service]
+  );
+
+  const subscribeProjectPipeline = useCallback(
+    (
+      clientId: string,
+      monthProjectId: string,
+      listener: ProjectPipelineListener
+    ) => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      if (!service.subscribeProjectPipeline) {
+        return () => {};
+      }
+      return service.subscribeProjectPipeline(
+        clientId,
+        monthProjectId,
+        (event) => {
+          // Keep monthProjects reconciliationSummary synced in global context
+          if (event.reconciliationSummary) {
+            setMonthProjects((prev) =>
+              prev.map((p) =>
+                p.id === monthProjectId
+                  ? {
+                      ...p,
+                      reconciliationSummary: event.reconciliationSummary ?? undefined,
+                      pipelineStatus: event.state.stage,
+                    }
+                  : p
+              )
+            );
+          }
+          listener(event);
+        },
+        uid
+      );
+    },
+    [currentUser?.uid, service]
+  );
+
+  const getProjectPipelineState = useCallback(
+    (clientId: string, monthProjectId: string): ProjectPipelineState => {
+      const uid = currentUser?.uid || service.getUserId?.() || undefined;
+      if (service.getProjectPipelineState) {
+        return service.getProjectPipelineState(clientId, monthProjectId, uid);
+      }
+      return {
+        clientId,
+        monthProjectId,
+        stage: "idle",
+        isRunning: false,
+        completedExtractions: 0,
+        totalExtractions: 0,
+        completedValidations: 0,
+        totalValidations: 0,
+        updatedAt: new Date().toISOString(),
+      };
+    },
+    [currentUser?.uid, service]
   );
 
   const getProjectIssues = useCallback(
@@ -402,14 +449,6 @@ export function AccountingProvider({
     [currentUser?.uid, service]
   );
 
-  const resetToSeed = useCallback(async () => {
-    setIsLoading(true);
-    setActiveClientId(null);
-    setActiveMonthProjectId(null);
-    await service.resetToSeed();
-    await refreshData();
-  }, [service, refreshData]);
-
   const value = useMemo<AccountingContextValue>(
     () => ({
       service,
@@ -440,13 +479,14 @@ export function AccountingProvider({
       deleteFile,
       extractDocument,
       processProjectDocumentExtractions,
+      subscribeProjectPipeline,
+      getProjectPipelineState,
       getProjectIssues,
       getProjectReconciliationSummary,
       runProjectReconciliation,
       updateIssueStatus,
       validateDocument,
       validateProjectInvoices,
-      resetToSeed,
     }),
     [
       service,
@@ -475,19 +515,20 @@ export function AccountingProvider({
       deleteFile,
       extractDocument,
       processProjectDocumentExtractions,
+      subscribeProjectPipeline,
+      getProjectPipelineState,
       getProjectIssues,
       getProjectReconciliationSummary,
       runProjectReconciliation,
       updateIssueStatus,
       validateDocument,
       validateProjectInvoices,
-      resetToSeed,
     ]
   );
 
   return (
     <AccountingContext.Provider value={value}>
-      {isFirebaseMode && !isAuthLoading && !currentUser ? (
+      {!isAuthLoading && !currentUser ? (
         <AuthScreen />
       ) : (
         children

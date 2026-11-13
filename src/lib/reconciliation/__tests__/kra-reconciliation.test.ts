@@ -12,7 +12,6 @@ import {
 } from "../vat-normalizer";
 import {
   normalizeKraExcelRecords,
-  generateDeterministicKraSchedule,
 } from "../kra-excel-parser";
 import {
   matchAndClassifyDirection,
@@ -198,19 +197,47 @@ test("normalizer primitives strip PIN punctuation and normalize leading zeros", 
   assert.equal(normalizeIsoDate("2026-10-14T09:30:00"), "2026-10-14");
 });
 
-test("normalizeKraExcelRecords passes through seededRecords verbatim", async () => {
-  const file = makeExcelFile({ id: "file-kra-seeded" });
-  const seeded = generateDeterministicKraSchedule(file);
-  const records = await normalizeKraExcelRecords([{ file, seededRecords: seeded }]);
-  assert.deepEqual(records, seeded);
+test("normalizeKraExcelRecords returns empty array when workbook buffer is empty", async () => {
+  const file = makeExcelFile({ id: "file-kra-empty" });
+  const records = await normalizeKraExcelRecords([{ file }]);
+  assert.deepEqual(records, []);
 });
 
-test("normalizeKraExcelRecords deterministic fallback covers purchases and sales", async () => {
-  const file = makeExcelFile({ id: "file-kra-fallback" });
-  const records = await normalizeKraExcelRecords([{ file }]);
-  assert.equal(records.length, 5);
-  assert.equal(records.filter((r) => r.direction === "purchases").length, 3);
-  assert.equal(records.filter((r) => r.direction === "sales").length, 2);
+test("normalizeKraExcelRecords parses both Purchases and Sales sheets from a workbook", async () => {
+  const purchaseRows = [
+    {
+      supplier_pin: "P051234567Z",
+      supplier_name: "Acme Industrial Supplies Ltd",
+      cu_invoice_number: "0110498821",
+      invoice_date: "2026-10-14",
+      taxable_value: 100000,
+      vat_amount: 16000,
+      total_amount: 116000,
+      tax_rate: "16%",
+    },
+  ];
+  const salesRows = [
+    {
+      buyer_pin: "P051999888A",
+      buyer_name: "BrightWave Technologies Inc.",
+      cu_invoice_number: "0112001501",
+      invoice_date: "2026-10-12",
+      taxable_value: 50000,
+      vat_amount: 8000,
+      total_amount: 58000,
+      tax_rate: "16%",
+    },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(purchaseRows), "Purchases");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesRows), "Sales");
+  const buffer = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+
+  const file = makeExcelFile({ id: "file-kra-multi" });
+  const records = await normalizeKraExcelRecords([{ file, buffer }]);
+  assert.equal(records.length, 2);
+  assert.equal(records.filter((r) => r.direction === "purchases").length, 1);
+  assert.equal(records.filter((r) => r.direction === "sales").length, 1);
   assert.ok(records.every((r) => r.source === "kra_excel"));
 });
 

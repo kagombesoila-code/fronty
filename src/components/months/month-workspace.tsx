@@ -4,11 +4,17 @@ import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { FileItem, ReconciliationIssue, KraReconciliationSummary } from "@/types";
+import {
+  FileItem,
+  ReconciliationIssue,
+  KraReconciliationSummary,
+  ProjectPipelineState,
+} from "@/types";
 import { useAccounting } from "@/lib/context/accounting-context";
 import { formatFileSize } from "@/lib/format";
 import { getFileKindMetadata } from "@/lib/file-utils";
-import { isPdfInvoiceFile, getProjectExtractionProgress } from "@/lib/utils/file-format";
+import { getProjectExtractionProgress } from "@/lib/utils/file-format";
+import { detectIncompletePipelineWork } from "@/lib/pipeline";
 import { UploadFilesModal } from "@/components/files/upload-files-modal";
 import { FilePreviewModal } from "@/components/files/file-preview-modal";
 import { DeleteFileModal } from "@/components/files/delete-file-modal";
@@ -28,6 +34,8 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     getFiles,
     deleteFile,
     processProjectDocumentExtractions,
+    subscribeProjectPipeline,
+    getProjectPipelineState,
     getProjectIssues,
     getProjectReconciliationSummary,
     runProjectReconciliation,
@@ -40,6 +48,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
   const [issues, setIssues] = useState<ReconciliationIssue[]>([]);
   const [reconciliationSummary, setReconciliationSummary] =
     useState<KraReconciliationSummary | null>(null);
+  const [pipelineState, setPipelineState] = useState<ProjectPipelineState | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [selectedFileForPreview, setSelectedFileForPreview] = useState<FileItem | null>(null);
@@ -72,7 +81,6 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       .filter((f) => f.validationResult)
       .map((f) => f.validationResult!);
     if (validatedResults.length === 0) {
-      // No validated invoices yet
       return null;
     }
     return buildProjectValidationSummary(validatedResults);
@@ -105,49 +113,89 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     }
   }, [client, monthProject, getProjectReconciliationSummary]);
 
-  // Load project's files (flat list) and auto-resume pending PDF extractions
+  // Subscribe to background pipeline events for this project so navigating away
+  // and returning immediately re-attaches to in-flight extraction, validation,
+  // and KRA reconciliation progress.
+  useEffect(() => {
+    if (!client || !monthProject) return;
+    let isCancelled = false;
+
+    const unsubscribe = subscribeProjectPipeline(
+      client.id,
+      monthProject.id,
+      (event) => {
+        if (isCancelled) return;
+        setPipelineState(event.state);
+
+        if (event.updatedFile) {
+          const updated = event.updatedFile;
+          setFiles((prev) =>
+            prev.some((f) => f.id === updated.id)
+              ? prev.map((f) => (f.id === updated.id ? updated : f))
+              : [updated, ...prev]
+          );
+        }
+
+        if (event.files) {
+          setFiles(event.files);
+        }
+
+        if (event.issues) {
+          setIssues(event.issues);
+        }
+
+        if (event.reconciliationSummary !== undefined) {
+          setReconciliationSummary(event.reconciliationSummary);
+        }
+
+        if (event.state.stage === "completed") {
+          void Promise.all([
+            getProjectIssues(client.id, monthProject.id),
+            getProjectReconciliationSummary(client.id, monthProject.id),
+          ])
+            .then(([freshIssues, freshSummary]) => {
+              if (!isCancelled) {
+                setIssues(freshIssues);
+                if (freshSummary) {
+                  setReconciliationSummary(freshSummary);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    );
+
+    return () => {
+      isCancelled = true;
+      unsubscribe();
+    };
+  }, [
+    client,
+    monthProject,
+    subscribeProjectPipeline,
+    getProjectIssues,
+    getProjectReconciliationSummary,
+  ]);
+
+  // Load project's files and automatically resume any incomplete stage
+  // (pending/interrupted extraction, unvalidated PDFs, or stale/incomplete KRA reconciliation)
   useEffect(() => {
     if (!client || !monthProject) return;
     let isCancelled = false;
 
     getFiles(client.id, monthProject.id)
       .then((fetched) => {
-        if (!isCancelled) {
-          setFiles(fetched);
-          setFilesLoading(false);
+        if (isCancelled) return;
+        setFiles(fetched);
+        setFilesLoading(false);
 
-          const hasPending = fetched.some(
-            (f) =>
-              isPdfInvoiceFile(f.name, f.mimeType) &&
-              (f.extractionStatus === "pending" ||
-                (!f.extractionStatus && f.mimeType === "application/pdf"))
-          );
+        const currentState = getProjectPipelineState(client.id, monthProject.id);
+        const incomplete = detectIncompletePipelineWork(fetched, monthProject);
 
-          if (hasPending) {
-            void processProjectDocumentExtractions(
-              client.id,
-              monthProject.id,
-              (updated) => {
-                if (!isCancelled) {
-                  setFiles((prev) =>
-                    prev.map((f) => (f.id === updated.id ? updated : f))
-                  );
-                  // Refresh issues + summary live as validation completes
-                  void Promise.all([
-                    getProjectIssues(client.id, monthProject.id),
-                    getProjectReconciliationSummary(client.id, monthProject.id),
-                  ])
-                    .then(([freshIssues, freshSummary]) => {
-                      if (!isCancelled) {
-                        setIssues(freshIssues);
-                        setReconciliationSummary(freshSummary);
-                      }
-                    })
-                    .catch(() => {});
-                }
-              }
-            );
-          }
+        if (incomplete.hasIncompleteWork || currentState.isRunning) {
+          // Run in background: do not cancel when MonthWorkspace unmounts
+          void processProjectDocumentExtractions(client.id, monthProject.id);
         }
       })
       .catch(() => {
@@ -160,7 +208,13 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     return () => {
       isCancelled = true;
     };
-  }, [client, monthProject, getFiles, processProjectDocumentExtractions, getProjectIssues, getProjectReconciliationSummary]);
+  }, [
+    client,
+    monthProject,
+    getFiles,
+    getProjectPipelineState,
+    processProjectDocumentExtractions,
+  ]);
 
   // Load project issues + reconciliation summary
   useEffect(() => {
@@ -175,7 +229,6 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         ]);
         if (!isCancelled) {
           setIssues(fetchedIssues);
-          // Prefer the service fetch; fall back to the persisted project value.
           setReconciliationSummary(
             fetchedSummary ?? monthProject.reconciliationSummary ?? null
           );
@@ -198,26 +251,11 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       if (client && monthProject) {
         const cid = client.id;
         const pid = monthProject.id;
-        const refreshAfter = () => {
-          void Promise.all([
-            getProjectIssues(cid, pid),
-            getProjectReconciliationSummary(cid, pid),
-          ])
-            .then(([freshIssues, freshSummary]) => {
-              setIssues(freshIssues);
-              setReconciliationSummary(freshSummary);
-            })
-            .catch(() => {});
-        };
-        void processProjectDocumentExtractions(cid, pid, (updated) => {
-          setFiles((prev) =>
-            prev.map((f) => (f.id === updated.id ? updated : f))
-          );
-          refreshAfter();
-        }).then(refreshAfter).catch(refreshAfter);
+        // Trigger background pipeline (survives page navigation)
+        void processProjectDocumentExtractions(cid, pid);
       }
     },
-    [client, monthProject, processProjectDocumentExtractions, getProjectIssues, getProjectReconciliationSummary]
+    [client, monthProject, processProjectDocumentExtractions]
   );
 
   const handleDeleteFile = async (file: FileItem) => {
@@ -238,6 +276,8 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     if (!client || !monthProject) return;
     try {
       setIsReconciling(true);
+      // Ensure any incomplete extractions/validations finish first, then run full reconciliation
+      await processProjectDocumentExtractions(client.id, monthProject.id);
       const newIssues = await runProjectReconciliation(
         client.id,
         monthProject.id
@@ -304,6 +344,8 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
     }
   };
 
+  const isPipelineBusy = Boolean(pipelineState?.isRunning) || isReconciling;
+
   if (isLoading || filesLoading) {
     return (
       <div className="rounded border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500">
@@ -345,15 +387,32 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
 
       {/* Page Header: Project Type · Project Time + Single Primary CTA */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-6">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
             {monthProject.projectType} · {monthProject.projectTime}
           </h1>
           {progress.totalPdfs > 0 && (
-            <span className="inline-flex items-center rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600 tabular-nums">
-              {progress.completed}/{progress.totalPdfs} extracted
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600 tabular-nums">
+              {(progress.isExtracting || pipelineState?.stage === "extracting") && (
+                <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />
+              )}
+              <span>
+                {progress.completed}/{progress.totalPdfs} extracted
+              </span>
             </span>
           )}
+          {pipelineState?.isRunning &&
+            (pipelineState.stage === "validating" ||
+              pipelineState.stage === "reconciling") && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600">
+                <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />
+                <span>
+                  {pipelineState.stage === "validating"
+                    ? "Validating invoices..."
+                    : "Reconciling KRA..."}
+                </span>
+              </span>
+            )}
         </div>
 
         {/* Single Primary CTA Rule: + New Documents on Documents tab, Run Reconciliation on Tasks & Issues */}
@@ -369,16 +428,16 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
         ) : (
           <button
             type="button"
-            disabled={isReconciling}
+            disabled={isPipelineBusy}
             onClick={handleRunReconciliation}
             className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-60"
           >
-            {isReconciling ? (
+            {isPipelineBusy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <RefreshCw className="h-4 w-4" />
             )}
-            <span>{isReconciling ? "Reconciling..." : "Run Reconciliation"}</span>
+            <span>{isPipelineBusy ? "Reconciling..." : "Run Reconciliation"}</span>
           </button>
         )}
       </div>
@@ -488,7 +547,7 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
       ) : (
         <ProjectTasksIssuesList
           issues={issues}
-          isLoading={isReconciling}
+          isLoading={isReconciling && issues.length === 0}
           validationSummary={validationSummary}
           reconciliationSummary={reconciliationSummary}
           onResolveToggle={handleResolveToggle}
