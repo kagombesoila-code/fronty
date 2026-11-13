@@ -399,6 +399,11 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
               <span>
                 {progress.completed}/{progress.totalPdfs} extracted
               </span>
+              {progress.failed > 0 && (
+                <span className="font-semibold text-rose-600">
+                  · {progress.failed} failed
+                </span>
+              )}
             </span>
           )}
           {pipelineState?.isRunning &&
@@ -413,6 +418,14 @@ export function MonthWorkspace({ clientId, monthId }: MonthWorkspaceProps) {
                 </span>
               </span>
             )}
+          {pipelineState?.stage === "failed" && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
+              title={pipelineState.error}
+            >
+              <span>Extraction failed — will retry on reload</span>
+            </span>
+          )}
         </div>
 
         {/* Single Primary CTA Rule: + New Documents on Documents tab, Run Reconciliation on Tasks & Issues */}
